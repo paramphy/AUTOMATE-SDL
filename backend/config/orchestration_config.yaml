@@ -8,7 +8,7 @@
 paths:
   data_directory: data
   database: data/sdl_control.db
-  shared_root: "Z:/SDL-SHARED"
+  shared_root: '\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration'
 
   # Paths below are relative to shared_root.
   experiments_directory: experiments
