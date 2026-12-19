@@ -8,7 +8,7 @@
 paths:
   data_directory: data
   database: data/sdl_control.db
-  shared_root: "./demo_shared"  # Must be the same as in pi_demo_station.py
+  shared_root: "Z:/SDL-SHARED"
 
   # Paths below are relative to shared_root.
   experiments_directory: experiments
