@@ -1,9 +1,9 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import type {ReactNode} from 'react'
 import {Link,NavLink,Route,Routes,useLocation} from 'react-router-dom'
-import {Activity,AlertCircle,Boxes,Cpu,Database,FlaskConical,Gauge,LayoutDashboard,Menu,RefreshCw,Settings,Wifi,Pause,Play,Square,Upload,Clock3} from 'lucide-react'
+import {Activity,AlertCircle,Boxes,Cpu,FlaskConical,Gauge,LayoutDashboard,Menu,RefreshCw,Settings,Pause,Play,Square,Upload,CheckCircle2,Circle,LoaderCircle,ArrowRight,Database} from 'lucide-react'
 import {api} from './api'
-import type {Health,Instrument,Machine,Experiment,Task} from './types'
+import type {Health,Instrument,Machine,Experiment,Task,PlannedStep} from './types'
 
 const nav=[['/','Dashboard',LayoutDashboard],['/campaigns','Campaigns',FlaskConical],['/experiments','Experiments',Activity],['/machines','Machines',Cpu],['/instruments','Instruments',Boxes],['/tasks','Tasks & Queue',Gauge],['/data','Data & Files',Database],['/users','Users & Access',Activity],['/settings','Settings',Settings]] as const
 const status=(s?:string|null,online?:boolean|null)=>{if(online===true)return'Online';if(online===false)return'Offline';if(!s)return'Unknown';const v=s.toLowerCase();if(['online','ready','idle','available','connected'].includes(v))return'Online';if(['offline','disconnected'].includes(v))return'Offline';if(['error','fault'].includes(v))return'Error';if(['busy','running'].includes(v))return'Busy';return s}
@@ -69,6 +69,54 @@ function ExperimentQuickControls({e,onControl,busyAction}:{e:Experiment;onContro
  </div>
 }
 
+
+function WorkflowDiagram({tasks,plannedSteps=[]}:{tasks:Task[];plannedSteps?:PlannedStep[]}){
+ const normalized=(value:string)=>value.trim().toLowerCase().replace(/[- ]/g,'_')
+ const plan=plannedSteps.length?plannedSteps:tasks.map(t=>({step_id:t.step_id||t.task_id,name:t.name,operation:t.operation||'',machine_id:t.machine_id||''}))
+ if(!plan.length)return <div className="workflow-empty">The experiment plan is unavailable. Re-import the experiment YAML to display its full workflow.</div>
+ const taskByStep=new Map<string,Task>()
+ tasks.forEach(task=>{if(task.step_id)taskByStep.set(task.step_id,task)})
+ const stages=plan.map((step,index)=>{
+  const task=taskByStep.get(step.step_id)
+  const taskState=task?normalized(task.status):''
+  const kind=taskState==='completed'?'completed':taskState==='running'?'running':taskState==='failed'?'failed':taskState==='pending'?'waiting':taskState==='cancelled'?'skipped':'upcoming'
+  const label=kind==='waiting'?'Awaiting station':kind==='upcoming'?'Not yet issued':kind==='skipped'?'Not executed':taskState.replace(/_/g,' ')
+  const Icon=kind==='completed'?CheckCircle2:kind==='running'?LoaderCircle:kind==='failed'?AlertCircle:kind==='waiting'?Circle:Circle
+  return {step,task,index,kind,label,Icon}
+ })
+ const completed=stages.filter(stage=>stage.kind==='completed').length
+ const progress=Math.round(completed/plan.length*100)
+ return <div className="workflow-wrap">
+  <div className="workflow-progress-label"><span>{completed} of {plan.length} workflow steps completed</span><span>{progress}%</span></div>
+  <div className="workflow-progress"><span style={{width:`${progress}%`}}/></div>
+  <div className="workflow-track" role="list" aria-label="Complete experiment workflow">
+   {stages.map(({step,task,index,kind,label,Icon})=><div className="workflow-step-group" key={step.step_id}>
+    <div className={`workflow-step ${kind}`} role="listitem" aria-label={`${step.name}: ${label}`}>
+     <div className="workflow-step-icon"><Icon size={17}/></div>
+     <b>{step.name||step.operation||`Step ${index+1}`}</b>
+     <span className="workflow-step-status">{label}</span>
+     <small>{step.operation||'Operation'}</small>
+     {step.machine_id&&<small>{step.machine_id}</small>}
+     {task?.error&&<small className="workflow-error">{task.error}</small>}
+    </div>
+    {index<stages.length-1&&<ArrowRight className="workflow-arrow" size={17}/>}
+   </div>)}
+  </div>
+ </div>
+}
+
+function DashboardExperiment({e,busyAction,onControl}:{e:Experiment;busyAction:string;onControl:(id:string,action:'start'|'pause'|'resume'|'abort')=>void}){
+ const state=(e.status||'').toLowerCase().replace(/[- ]/g,'_')
+ return <section className="panel dashboard-experiment">
+  <div className="dashboard-experiment-head">
+   <div><h3>{e.name||e.experiment_id}</h3><small>{e.experiment_id}</small></div>
+   <div className="dashboard-experiment-meta"><Pill v={state.replace(/_/g,' ')||'unknown'}/><Link to="/experiments">Details →</Link></div>
+  </div>
+  <WorkflowDiagram tasks={e.tasks||[]} plannedSteps={e.planned_steps||[]}/>
+  <ExperimentQuickControls e={e} onControl={onControl} busyAction={busyAction}/>
+ </section>
+}
+
 export default function App(){
  const [machines,setMachines]=useState<Machine[]>([]),[instruments,setInstruments]=useState<Instrument[]>([]),[health,setHealth]=useState<Health|null>(null),[experiments,setExperiments]=useState<Experiment[]>([]),[tasks,setTasks]=useState<Task[]>([]),[error,setError]=useState(''),[loading,setLoading]=useState(true),[updated,setUpdated]=useState<Date|null>(null),[mobile,setMobile]=useState(false),[busyAction,setBusyAction]=useState(''),[notice,setNotice]=useState(''),[yamlFile,setYamlFile]=useState<File|null>(null)
  const loc=useLocation()
@@ -94,20 +142,20 @@ export default function App(){
  useEffect(()=>{void load();const t=window.setInterval(()=>void load(),5000);return()=>window.clearInterval(t)},[])
  useEffect(()=>setMobile(false),[loc.pathname])
  const title=nav.find(n=>n[0]===loc.pathname)?.[1]??'SDL Control Center'
- const online=machines.filter(m=>status(m.status,m.is_online)==='Online').length
- const busy=instruments.filter(i=>status(i.status)==='Busy').length
- const errors=instruments.filter(i=>status(i.status)==='Error').length
- const runningExperiments=experiments.filter(e=>(e.status||'').trim().toLowerCase().replace(/[- ]/g,'_')==='running')
- const otherExperiments=experiments.filter(e=>(e.status||'').trim().toLowerCase().replace(/[- ]/g,'_')!=='running')
+ const instrumentState=(i:Instrument)=>{const raw=(i.status||'').trim().toLowerCase();if(['error','fault','failed','needs_attention'].includes(raw))return'error';if(i.is_alive===true)return'online';if(i.is_alive===false)return'offline';if(['online','ready','idle','available','connected','busy','running'].includes(raw))return'online';return'offline'}
+ const onlineInstruments=instruments.filter(i=>instrumentState(i)==='online').length
+ const instrumentErrors=instruments.filter(i=>instrumentState(i)==='error').length
+ const ongoingExperiments=experiments.filter(e=>['running','paused'].includes((e.status||'').trim().toLowerCase().replace(/[- ]/g,'_')))
+ const orderedOngoing=[...ongoingExperiments].sort((a,b)=>{const rank=(e:Experiment)=>(e.status||'').toLowerCase()==='running'?0:1;return rank(a)-rank(b)})
  async function control(id:string,action:'start'|'pause'|'resume'|'abort'){if(action==='abort'&&!window.confirm('Abort this experiment workflow permanently? Already-issued station tasks will continue running.'))return;setBusyAction(`${id}:${action}`);setNotice('');try{await api[action](id);setNotice(`Experiment ${id}: ${action} command accepted.`);await load()}catch(e){setNotice(e instanceof Error?e.message:'Action failed')}finally{setBusyAction('')}}
  async function createDemo(){setBusyAction('demo');setNotice('');try{const result=await api.setupDemo();setNotice(`${result.message} Experiment: ${result.experiment_id}`);await load()}catch(e){setNotice(e instanceof Error?e.message:'Demo setup failed')}finally{setBusyAction('')}}
  async function demoTaskAction(taskId:string,action:'confirm'|'complete'){setBusyAction(`${taskId}:${action}`);setNotice('');try{if(action==='confirm')await api.confirmDemoTask(taskId);else await api.completeDemoTask(taskId);setNotice(action==='confirm'?'Demo station confirmed sample loading.':'Demo station reported task completion.');await load()}catch(e){setNotice(e instanceof Error?e.message:'Demo action failed')}finally{setBusyAction('')}}
  async function importYaml(){if(!yamlFile)return;setBusyAction('import');setNotice('');try{const text=await yamlFile.text();await api.importExperiment(text);setYamlFile(null);setNotice('Experiment imported successfully.');await load()}catch(e){setNotice(e instanceof Error?e.message:'Import failed')}finally{setBusyAction('')}}
 
- return <div className="shell"><aside className={'sidebar '+(mobile?'open':'')}><div className="brand"><div className="mark"><Activity/></div><div><b>SDL Control Center</b><small>Laboratory operations</small></div></div><label>WORKSPACE</label><nav>{nav.map(([to,name,Icon])=><NavLink key={to} to={to} end={to==='/'} className={({isActive})=>isActive?'active':''}><Icon size={17}/>{name}</NavLink>)}</nav><div className="sidefoot">● <span>Control Center UI</span><small>v0.4.5</small></div></aside>
+ return <div className="shell"><aside className={'sidebar '+(mobile?'open':'')}><div className="brand"><div className="mark"><Activity/></div><div><b>SDL Control Center</b><small>Laboratory operations</small></div></div><label>WORKSPACE</label><nav>{nav.map(([to,name,Icon])=><NavLink key={to} to={to} end={to==='/'} className={({isActive})=>isActive?'active':''}><Icon size={17}/>{name}</NavLink>)}</nav><div className="sidefoot">● <span>Control Center UI</span><small>v0.4.7</small></div></aside>
  <main><header><button className="mobile" onClick={()=>setMobile(!mobile)}><Menu/></button><div><small>SDL / Workspace</small><h1>{title}</h1></div><div className="topright"><span className="api-dot">● {error?'API unavailable':loading?'Connecting':'API connected'}</span><button onClick={()=>void load()} title="Refresh"><RefreshCw size={17}/></button><b className="avatar">PC</b></div></header>
  <section className="content">{loading?<div className="loading">Connecting to the SDL backend…</div>:<>{error&&<div className="error refresh-error"><AlertCircle/><div><b>Could not refresh live data</b><p>{error}</p></div><button onClick={()=>void load()}>Retry</button></div>}<Routes>
- <Route path="/" element={<><div className="intro"><div><h2>Laboratory overview</h2><p>Live machine, instrument and experiment status.</p></div><small>Updated {updated?.toLocaleTimeString()}</small></div><div className="stats"><Stat icon={<Cpu/>} label="Registered machines" value={machines.length} hint={`${online} online`}/><Stat icon={<Boxes/>} label="Registered instruments" value={instruments.length} hint={`${busy} busy`}/><Stat icon={<Wifi/>} label="Online machines" value={online} hint="Machine heartbeat"/><Stat icon={<AlertCircle/>} label="Instrument errors" value={errors} hint="Instrument heartbeat/status"/></div><div className="columns"><section className="panel"><h3>Machines <Link to="/machines">View all →</Link></h3><p>PC heartbeat is independent of instrument heartbeat.</p><table><thead><tr><th>Machine</th><th>Identifier</th><th>PC heartbeat</th></tr></thead><tbody>{machines.slice(0,8).map(m=><tr key={m.id}><td><b>{m.name}</b><small>{m.location||m.description||'Laboratory machine'}</small></td><td>{m.machine_id}</td><td><Pill v={status(m.status,m.is_online)}/><small>{heartbeat(m.last_heartbeat)}</small></td></tr>)}</tbody></table></section><section className="panel"><h3>Instruments <Link to="/instruments">View all →</Link></h3><p>Instrument health is reported separately.</p>{instruments.slice(0,8).map(i=><div className="instrument" key={i.id}><Boxes size={17}/><div><b>{i.name}</b><small>{i.machine?.name||i.machine_name||'Machine not specified'}</small><small>{heartbeat(i.last_heartbeat)}</small></div><Pill v={status(i.status,i.is_alive)}/></div>)}</section></div><div className="notice"><Database/><div><b>Heartbeat monitoring</b><p>Machine and instrument heartbeat files are evaluated independently. A stale or missing heartbeat is not treated as online.</p></div></div><div className="panel" style={{marginTop:16}}><h3>Running experiments <Link to="/experiments">View all →</Link></h3>{runningExperiments.length?runningExperiments.map(e=><div className="active-experiment-row" key={e.experiment_id}><div className="active-experiment-name"><FlaskConical/><div><b>{e.experiment_id}</b><small>{e.name}</small></div><Pill v={e.status}/></div><ExperimentQuickControls e={e} onControl={control} busyAction={busyAction}/></div>):<Empty>No experiments currently running.</Empty>}</div><div className="panel" style={{marginTop:16}}><h3>Other experiments <Link to="/experiments">View all →</Link></h3>{otherExperiments.slice(0,5).map(e=><div className="active-experiment-row" key={e.experiment_id}><div className="active-experiment-name"><FlaskConical/><div><b>{e.experiment_id}</b><small>{e.name}</small></div><Pill v={e.status}/></div><ExperimentQuickControls e={e} onControl={control} busyAction={busyAction}/></div>)}{!experiments.length&&<Empty>No experiments imported yet.</Empty>}{experiments.length>0&&!otherExperiments.length&&<Empty>There are no other experiments to display.</Empty>}</div></>}/>
+ <Route path="/" element={<><div className="intro"><div><h2>Laboratory overview</h2><p>Instrument health and live experiment workflows.</p></div><small>Updated {updated?.toLocaleTimeString()}</small></div><div className="instrument-summary"><Stat icon={<Boxes/>} label="Registered instruments" value={instruments.length} hint="Total registered"/><Stat icon={<CheckCircle2/>} label="Online instruments" value={onlineInstruments} hint="Healthy heartbeat"/><Stat icon={<AlertCircle/>} label="Instrument errors" value={instrumentErrors} hint="Fault or error status"/></div><div className="dashboard-section-heading"><div><h2>Ongoing experiments</h2><p>Live workflow progress for running and paused experiments.</p></div><Link to="/experiments">All experiments →</Link></div><div className="dashboard-experiment-stack">{orderedOngoing.length?orderedOngoing.map(e=><DashboardExperiment key={e.experiment_id} e={e} busyAction={busyAction} onControl={control}/>):<section className="panel ongoing-placeholder"><FlaskConical size={25}/><b>No ongoing experiments</b><span>Start an experiment to see its live workflow here.</span><Link to="/experiments">Go to experiments →</Link></section>}</div></>}/>
  <Route path="/experiments" element={<><div className="intro"><div><h2>Experiment orchestration</h2><p>Import the Campaign Manager YAML, then run and monitor its sequential workflow.</p></div><Pill v={`${experiments.length} experiments`}/></div>{notice&&<div className="notice action-notice"><AlertCircle/><div>{notice}</div></div>}<section className="panel import-panel"><h3><Upload size={15}/> Import experiment YAML</h3><p>The backend reads the existing experiment_setup.yaml schema. Enabled deposition, post-processing and characterization steps become sequential tasks.</p><div className="import-controls"><input type="file" accept=".yaml,.yml,text/yaml" onChange={e=>setYamlFile(e.target.files?.[0]||null)}/><button className="action primary" disabled={!yamlFile||busyAction==='import'} onClick={()=>void importYaml()}><Upload size={14}/> {busyAction==='import'?'Importing…':'Import experiment'}</button></div>{yamlFile&&<small>Selected: {yamlFile.name}</small>}<div className="demo-controls"><div><b>Test without laboratory hardware</b><small>Creates a simulated machine, instrument and two-step experiment. No real station is contacted.</small></div><button className="action" disabled={!!busyAction} onClick={()=>void createDemo()}><Cpu size={14}/> Create demo machine & experiment</button></div></section><div className="experiment-stack">{experiments.map(e=><ExperimentPanel key={e.experiment_id} e={e} busyAction={busyAction} onControl={control} onDemoTaskAction={demoTaskAction}/>)}{!experiments.length&&<div className="panel"><Empty>No experiments imported yet.</Empty></div>}</div></>}/>
  <Route path="/machines" element={<><div className="intro"><div><h2>Registered machines</h2><p>PC heartbeat status and last report time.</p></div><Pill v={`${machines.length} records`}/></div><section className="panel"><table><thead><tr><th>Name</th><th>Machine ID</th><th>Description / location</th><th>PC heartbeat</th><th>Last seen</th></tr></thead><tbody>{machines.map(m=><tr key={m.id}><td><b>{m.name}</b></td><td>{m.machine_id}</td><td>{m.location||m.description||'—'}</td><td><Pill v={status(m.status,m.is_online)}/></td><td>{heartbeat(m.last_heartbeat)}</td></tr>)}</tbody></table></section></>}/>
  <Route path="/instruments" element={<><div className="intro"><div><h2>Registered instruments</h2><p>Instrument heartbeat is independent of the host PC.</p></div><Pill v={`${instruments.length} records`}/></div><section className="panel"><table><thead><tr><th>Instrument</th><th>Type</th><th>Machine</th><th>Instrument heartbeat</th><th>Last seen</th></tr></thead><tbody>{instruments.map(i=><tr key={i.id}><td><b>{i.name}</b><small>{i.instrument_id}</small></td><td>{i.instrument_type||i.type||'—'}</td><td>{i.machine?.name||i.machine_name||'—'}</td><td><Pill v={status(i.status,i.is_alive)}/></td><td>{heartbeat(i.last_heartbeat)}</td></tr>)}</tbody></table></section></>}/>

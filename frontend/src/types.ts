@@ -1,5 +1,6 @@
 export type Machine = {id:number;machine_id:string;name:string;hostname?:string|null;description?:string|null;location?:string|null;status?:string|null;is_online?:boolean|null;last_heartbeat?:string|null;instruments?:{id:number;instrument_id?:string|null;name:string;status?:string|null;is_alive?:boolean|null;last_heartbeat?:string|null}[]}
 export type Instrument = {id:number;instrument_id?:string|null;name:string;instrument_type?:string|null;type?:string|null;status?:string|null;is_alive?:boolean|null;last_heartbeat?:string|null;machine_id?:number|null;machine_name?:string|null;machine?:{id:number;name:string}|null}
 export type Task = {id:number;task_id:string;experiment_id:string|null;step_id:string|null;name:string;operation:string|null;status:string;machine_id:string|null;machine_name:string|null;destination:string|null;output_files?:string[]|null;error?:string|null;created_at?:string|null;started_at?:string|null;completed_at?:string|null}
-export type Experiment = {id:number;experiment_id:string;name:string;status:string;control_command:string;current_step_index:number;created_at?:string|null;tasks:Task[]}
+export type PlannedStep = {step_id:string;name:string;operation:string;machine_id:string}
+export type Experiment = {id:number;experiment_id:string;name:string;status:string;control_command:string;current_step_index:number;created_at?:string|null;planned_steps?:PlannedStep[];tasks:Task[]}
 export type Health = {status:string;timestamp?:string}
