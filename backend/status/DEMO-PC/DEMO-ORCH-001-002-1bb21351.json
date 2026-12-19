@@ -1,0 +1,14 @@
+{
+  "protocol_version": "1.0",
+  "task_id": "DEMO-ORCH-001-002-1bb21351",
+  "experiment_id": "DEMO-ORCH-001",
+  "step_id": "DEMO_ANALYSIS",
+  "machine_id": "DEMO-PC",
+  "state": "completed",
+  "detail": "demo_operation_completed",
+  "updated_at": "2026-12-19T06:58:53.873623+00:00",
+  "completed_at": "2026-12-19T06:58:53.873661+00:00",
+  "output_files": [
+    "data/DEMO-ORCH-001/demo_analysis/demo_result.json"
+  ]
+}

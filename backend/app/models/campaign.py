@@ -1,0 +1,13 @@
+from sqlalchemy import Column, Integer, String, Text, DateTime, func
+from app.database.session import Base
+
+class Campaign(Base):
+    __tablename__ = "campaigns"
+    id = Column(Integer, primary_key=True, index=True)
+    campaign_id = Column(String(100), unique=True, nullable=False, index=True)
+    name = Column(String(200), nullable=False)
+    description = Column(Text, nullable=True)
+    yaml_path = Column(Text, nullable=True)
+    status = Column(String(30), nullable=False, default="draft")
+    owner = Column(String(100), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

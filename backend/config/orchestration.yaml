@@ -1,0 +1,48 @@
+# Editable station and instrument routing. Add/change station IDs here.
+status_directory: status
+instruction_directory: instructions
+heartbeat_directory: heartbeat
+heartbeat_stale_seconds: 45
+
+stations:
+  DEPOSITION-PC:
+    name: Deposition PC
+    instruments: [SPUTTERING]
+  SULFURIZATION-PC:
+    name: Sulfurization PC
+    instruments: [SULFURIZATION, THORCAM]
+  HYPERSPECTRAL-PC:
+    name: Hyperspectral PC
+    instruments: [HYPERSPECTRAL]
+  #RAMAN-PC:
+  #  name: Raman PC
+  #  instruments: [RAMAN]
+  #SHEET-RESISTANCE-PC:
+  #  name: Sheet Resistance PC
+  #  instruments: [SHEET_RESISTANCE]
+  #XRD-PC:
+  #  name: XRD PC
+  #  instruments: [XRD]
+  #SEM-EDS-PC:
+  #  name: SEM-EDS PC
+  #  instruments: [SEM_EDS]
+  #PROFILOMETRY-PC:
+  #  name: Profilometry PC
+  #  instruments: [PROFILOMETRY]
+
+routes:
+  sputtering: DEPOSITION-PC
+  sulfurization: SULFURIZATION-PC
+  hyperspectral: HYPERSPECTRAL-PC
+  #sheet_resistance: SHEET-RESISTANCE-PC
+  #xrd: XRD-PC
+  #raman: RAMAN-PC
+  #sem_eds: SEM-EDS-PC
+  #profilometry: PROFILOMETRY-PC
+  thorcam: SULFURIZATION-PC
+
+# Override operation names if a station's allowed_operations uses different identifiers.
+operations:
+  sputtering: sputtering
+  sulfurization: sulfurization
+  thorcam: thorcam

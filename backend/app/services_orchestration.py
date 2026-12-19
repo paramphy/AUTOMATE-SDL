@@ -1,0 +1,218 @@
+from __future__ import annotations
+import json, uuid, os
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from typing import Any
+import yaml
+from sqlalchemy.orm import Session
+from app.core.config import (APP_CONFIG, SHARED_ROOT, HEARTBEAT_STALE_SECONDS, MONITOR_INTERVAL_SECONDS, INSTRUCTION_DIRECTORY, STATUS_DIRECTORY, HEARTBEAT_DIRECTORY, EXPERIMENTS_DIRECTORY)
+from app.database.session import SessionLocal
+from app.models import Experiment, Task, TaskEvent, Machine, Instrument
+
+
+def utcnow(): return datetime.now(timezone.utc)
+def iso(dt): return dt.isoformat() if dt else None
+
+def load_config():
+    # Loaded once at application startup from orchestration_config.yaml.
+    return APP_CONFIG
+
+def _routes():
+    cfg=load_config(); return cfg.get('routes', {})
+
+def _station_dirs():
+    cfg=load_config(); return cfg.get('stations', {})
+
+def _normal(s: str) -> str:
+    return ''.join(c.lower() if c.isalnum() else '_' for c in s).strip('_')
+
+def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    cfg=load_config(); routes=cfg.get('routes', {}); operation_names=cfg.get('operations', {}); steps=[]; materials=doc.get('materials', {})
+    synthesis=doc.get('synthesis', {})
+    dep=synthesis.get('deposition') or {}
+    if dep.get('enabled'):
+        machine=routes.get('sputtering', 'DEPOSITION-PC')
+        method=str(dep.get('method') or 'sputtering')
+        params={'materials':materials, 'deposition':dep}
+        steps.append({'step_id':'DEPOSITION','name':f"Deposition ({method})",'machine_id':machine,'operation':operation_names.get('sputtering', _normal(method)),'parameters':params})
+    post=synthesis.get('post_processing') or {}
+    if post.get('enabled'):
+        method=str(post.get('method') or 'post_processing')
+        machine=routes.get(_normal(method), routes.get('sulfurization','SULFURIZATION-PC'))
+        steps.append({'step_id':'POST_PROCESSING','name':f"Post-processing ({method})",'machine_id':machine,'operation':operation_names.get('sulfurization', _normal(method)),'parameters':{'materials':materials,'post_processing':post}})
+    for item in doc.get('characterization') or []:
+        if not item or not item.get('enabled', True): continue
+        technique=str(item.get('technique') or '').strip()
+        if not technique: continue
+        key=_normal(technique)
+        machine=routes.get(key)
+        if not machine:
+            raise ValueError(f"No station route configured for characterization technique '{technique}'. Add it to routes in orchestration_config.yaml.")
+        params={k:v for k,v in item.items() if k not in ('technique','enabled')}
+        params.update({'materials':materials})
+        if doc.get('measurement_coordinates') is not None: params['measurement_coordinates']=doc.get('measurement_coordinates')
+        steps.append({'step_id':key.upper(),'name':f"{technique.replace('_',' ').title()} characterization",'machine_id':machine,'operation':operation_names.get(key, key),'parameters':params})
+    return steps
+
+def parse_experiment_yaml(text: str):
+    doc=yaml.safe_load(text)
+    if not isinstance(doc, dict): raise ValueError('Experiment YAML must contain a mapping at its root.')
+    experiment_id=str(doc.get('experiment_id') or '').strip()
+    if not experiment_id: raise ValueError('experiment_id is required in the YAML.')
+    steps=build_steps(doc)
+    if not steps: raise ValueError('The experiment contains no enabled deposition, post-processing or characterization steps.')
+    return doc, steps
+
+def _atomic_json(path: Path, payload: dict):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp=path.with_suffix(path.suffix+'.tmp')
+    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding='utf-8')
+    os.replace(tmp, path)
+
+def _event(db, task, event_type, message=None):
+    db.add(TaskEvent(task_id=task.id, event_type=event_type, message=message))
+
+def _status_file(task: Task) -> Path:
+    cfg=load_config(); status_dir=STATUS_DIRECTORY
+    return SHARED_ROOT / status_dir / str(task.machine.machine_id if task.machine else '') / f'{task.task_id}.json'
+
+def _instruction_file(task: Task) -> Path:
+    cfg=load_config(); instruction_dir=INSTRUCTION_DIRECTORY
+    return SHARED_ROOT / instruction_dir / str(task.machine.machine_id if task.machine else '') / f'{task.task_id}.json'
+
+def _read_json(path: Path):
+    try: return json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError): return None
+
+def _parse_dt(value):
+    if not value: return None
+    try:
+        dt=value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace('Z','+00:00'))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except (ValueError, TypeError): return None
+
+def _alive_value(value):
+    if isinstance(value, str):
+        return value.strip().lower() in {'alive','true','online','yes','1'}
+    return value is True or value == 1
+
+def _apply_heartbeat(db: Session):
+    cfg=load_config(); hbroot=SHARED_ROOT / HEARTBEAT_DIRECTORY
+    stale=int(HEARTBEAT_STALE_SECONDS); now=utcnow()
+    combined = _read_json(hbroot/'heartbeat.json') or _read_json(hbroot/'status.json') or {}
+    machine_map = combined.get('machines', {}) if isinstance(combined, dict) else {}
+    instrument_map = combined.get('instruments', {}) if isinstance(combined, dict) else {}
+    for machine in db.query(Machine).all():
+        data=_read_json(hbroot/'machines'/f'{machine.machine_id}.json') or _read_json(hbroot/f'{machine.machine_id}.json') or machine_map.get(machine.machine_id)
+        if not data:
+            previous=_parse_dt(machine.last_heartbeat)
+            if previous:
+                machine.is_online=now-previous <= timedelta(seconds=stale)
+                machine.status='online' if machine.is_online else 'offline'
+            continue
+        ts=_parse_dt(data.get('timestamp') or data.get('last_seen') or data.get('updated_at'))
+        alive=_alive_value(data.get('alive', data.get('is_alive', False)))
+        machine.last_heartbeat=ts
+        machine.is_online=bool(alive and ts and now-ts <= timedelta(seconds=stale))
+        machine.status='online' if machine.is_online else 'offline'
+    for instrument in db.query(Instrument).all():
+        if not instrument.instrument_id: continue
+        data=_read_json(hbroot/'instruments'/f'{instrument.instrument_id}.json') or _read_json(hbroot/f'{instrument.instrument_id}.json') or instrument_map.get(instrument.instrument_id)
+        if not data and instrument.machine:
+            station_data=_read_json(hbroot/'machines'/f'{instrument.machine.machine_id}.json') or _read_json(hbroot/f'{instrument.machine.machine_id}.json')
+            if station_data and isinstance(station_data.get('instruments'), dict):
+                data=station_data['instruments'].get(instrument.instrument_id)
+        if not data:
+            previous=_parse_dt(instrument.last_heartbeat)
+            if previous:
+                instrument.is_alive=now-previous <= timedelta(seconds=stale)
+                instrument.status='online' if instrument.is_alive else 'offline'
+            continue
+        ts=_parse_dt(data.get('timestamp') or data.get('last_seen') or data.get('updated_at'))
+        alive=_alive_value(data.get('alive', data.get('is_alive', False)))
+        instrument.last_heartbeat=ts
+        instrument.is_alive=bool(alive and ts and now-ts <= timedelta(seconds=stale))
+        instrument.status='online' if instrument.is_alive else 'offline'
+
+def _sync_task_status(db: Session, task: Task):
+    path=_status_file(task); data=_read_json(path)
+    if not data or data.get('task_id') != task.task_id: return False
+    if data.get('machine_id') and task.machine and data['machine_id'] != task.machine.machine_id: return False
+    state=str(data.get('state','')).lower()
+    if state not in {'pending','running','completed','failed'}: return False
+    changed=state != task.status
+    if changed:
+        old=task.status; task.status=state; _event(db,task,f'{old}_to_{state}',data.get('detail') or data.get('message'))
+    if state=='running' and not task.started_at: task.started_at=_parse_dt(data.get('started_at')) or utcnow()
+    if state in {'completed','failed'}:
+        task.completed_at=_parse_dt(data.get('completed_at')) or _parse_dt(data.get('updated_at')) or utcnow()
+    outputs=data.get('output_files') or data.get('output_paths')
+    if outputs is not None: task.output_files=outputs
+    if data.get('error') is not None: task.error=json.dumps(data.get('error')) if not isinstance(data.get('error'),str) else data.get('error')
+    return changed
+
+def _create_next_task(db: Session, exp: Experiment):
+    if exp.status!='running': return
+    doc, steps=parse_experiment_yaml(exp.source_yaml or '')
+    existing=db.query(Task).filter(Task.experiment_id==exp.id).order_by(Task.id).all()
+    if existing:
+        last=existing[-1]
+        if last.status not in ('completed',): return
+        next_index=exp.current_step_index
+    else: next_index=exp.current_step_index
+    if next_index>=len(steps):
+        exp.status='completed'; return
+    step=steps[next_index]
+    machine=db.query(Machine).filter_by(machine_id=step['machine_id']).first()
+    if not machine:
+        machine=Machine(machine_id=step['machine_id'],name=step['machine_id'].replace('-',' ').title(),status='unknown')
+        db.add(machine); db.flush()
+    task_id=f"{exp.experiment_id}-{next_index+1:03d}-{uuid.uuid4().hex[:8]}"
+    destination=f"data/{exp.experiment_id}/{step['step_id'].lower()}"
+    task=Task(task_id=task_id,step_id=step['step_id'],name=step['name'],task_type=step['operation'],operation=step['operation'],parameters=step['parameters'],destination=destination,status='pending',machine_id=machine.id,experiment_id=exp.id)
+    db.add(task); db.flush(); _event(db,task,'issued','Task instruction published; awaiting station execution/sample confirmation.')
+    instruction={
+      'protocol_version':'1.0','task_id':task_id,'experiment_id':exp.experiment_id,
+      'step_id':step['step_id'],'machine_id':step['machine_id'],'operation':step['operation'],
+      'parameters':step['parameters'],'destination':destination,'created_at':utcnow().isoformat()
+    }
+    _atomic_json(_instruction_file(task),instruction)
+    exp.current_step_index=next_index+1
+
+def _refresh_demo_heartbeats():
+    if not load_config().get('settings', {}).get('demo_mode_enabled', False): return
+    now=utcnow().isoformat(); hb=SHARED_ROOT / HEARTBEAT_DIRECTORY
+    _atomic_json(hb/'machines'/'DEMO-PC.json', {'timestamp': now, 'alive': True})
+    _atomic_json(hb/'instruments'/'DEMO-INSTRUMENT.json', {'timestamp': now, 'alive': True})
+
+def orchestration_tick():
+    _refresh_demo_heartbeats()
+    db=SessionLocal()
+    try:
+        _apply_heartbeat(db)
+        tasks=db.query(Task).all()
+        for task in tasks: _sync_task_status(db,task)
+        for exp in db.query(Experiment).all():
+            if exp.status=='running':
+                # If a task exists for the most recently issued step, wait for it to complete.
+                exp_tasks=db.query(Task).filter(Task.experiment_id==exp.id).order_by(Task.id).all()
+                if exp_tasks and exp_tasks[-1].status=='failed':
+                    exp.status='needs_attention'
+                else:
+                    _create_next_task(db,exp)
+            elif exp.status in ('paused','aborted'):
+                # Status monitoring continues, but no task issuance occurs.
+                pass
+        db.commit()
+    except Exception:
+        db.rollback(); raise
+    finally: db.close()
+
+def start_monitor():
+    import asyncio, logging
+    async def runner():
+        while True:
+            try: await asyncio.to_thread(orchestration_tick)
+            except Exception: logging.exception('Orchestration/heartbeat polling cycle failed')
+            await asyncio.sleep(MONITOR_INTERVAL_SECONDS)
+    return runner()

@@ -1,0 +1,75 @@
+# SDL Control Center / Orchestrator configuration
+# Edit this file instead of using environment variables.
+#
+# Relative local paths (database, data_directory) are resolved from backend/.
+# shared_root may be an absolute Windows drive path or UNC network path.
+# Example UNC: \\LAB-SERVER\SDL-SHARED
+
+paths:
+  data_directory: data
+  database: data/sdl_control.db
+  shared_root: "/"
+
+  # Paths below are relative to shared_root.
+  experiments_directory: experiments
+  instruction_directory: instructions
+  status_directory: status
+  heartbeat_directory: heartbeat
+  output_directory: data
+
+settings:
+  heartbeat_stale_seconds: 45
+  monitor_interval_seconds: 2
+  demo_mode_enabled: true
+
+stations:
+  DEPOSITION-PC:
+    name: Deposition PC
+    instruments: [SPUTTERING]
+  SULFURIZATION-PC:
+    name: Sulfurization PC
+    instruments: [SULFURIZATION, THORCAM]
+  HYPERSPECTRAL-PC:
+    name: Hyperspectral PC
+    instruments: [HYPERSPECTRAL]
+  RAMAN-PC:
+    name: Raman PC
+    instruments: [RAMAN]
+  SHEET-RESISTANCE-PC:
+    name: Sheet Resistance PC
+    instruments: [SHEET_RESISTANCE]
+  XRD-PC:
+    name: XRD PC
+    instruments: [XRD]
+  SEM-EDS-PC:
+    name: SEM-EDS PC
+    instruments: [SEM_EDS]
+  PROFILOMETRY-PC:
+    name: Profilometry PC
+    instruments: [PROFILOMETRY]
+  DEMO-PC:
+    name: Demo Machine
+    instruments: [DEMO-INSTRUMENT]
+
+# Map experiment YAML technique names to station IDs.
+# Add or change entries as instruments/stations are added.
+routes:
+  sputtering: DEPOSITION-PC
+  sulfurization: SULFURIZATION-PC
+  hyperspectral: HYPERSPECTRAL-PC
+  sheet_resistance: SHEET-RESISTANCE-PC
+  xrd: XRD-PC
+  raman: RAMAN-PC
+  sem_eds: SEM-EDS-PC
+  profilometry: PROFILOMETRY-PC
+  thorcam: SULFURIZATION-PC
+  demo_measurement: DEMO-PC
+  demo_analysis: DEMO-PC
+
+# Map experiment techniques to exact operation names registered by station agents.
+operations:
+  sputtering: sputtering
+  sulfurization: sulfurization
+  thorcam: thorcam
+  demo_measurement: demo_measurement
+  demo_analysis: demo_analysis
