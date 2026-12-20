@@ -65,10 +65,16 @@ def serialize_campaign(campaign: Campaign, db: Session):
                     "task_id": failed_task.task_id, "step_id": failed_task.step_id,
                     "task_name": failed_task.name, "error": failed_task.error, "status": failed_task.status
                 }
+    current_detail = None
+    if campaign.current_experiment_id:
+        current_exp = db.query(Experiment).filter_by(experiment_id=campaign.current_experiment_id).first()
+        if current_exp:
+            current_detail = _experiment_payload(current_exp, db)
     return {
         "id": campaign.id, "campaign_id": campaign.campaign_id, "name": campaign.name,
         "description": campaign.description, "status": campaign.status,
         "current_experiment_id": campaign.current_experiment_id, "current_experiment": current,
+        "current_experiment_detail": current_detail,
         "failure_policy": campaign.failure_policy, "stop_reason": campaign.stop_reason,
         "created_at": campaign.created_at.isoformat() if campaign.created_at else None,
         "counts": counts, "experiments": rows, "current_failure": current_failure
