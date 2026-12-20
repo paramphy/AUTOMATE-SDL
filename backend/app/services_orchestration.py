@@ -49,12 +49,17 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
         if not machine:
             raise ValueError(f"No station route configured for characterization technique '{technique}'. Add it to routes in orchestration_config.yaml.")
         params={k:v for k,v in item.items() if k not in ('technique','enabled', 'experiment_name', 'experiment_type', 'sample_id', 'operator_instructions', 'instrument_id')}
-        params.update({'materials':materials})
-        if doc.get('measurement_coordinates') is not None: params['measurement_coordinates']=doc.get('measurement_coordinates')
+        if key == 'thorcam':
+            # ThorCam captures RGB images; its station consumes exposure_ms and gain.
+            params.setdefault('exposure_ms', 500.0)
+            params.setdefault('gain', 0)
+        else:
+            params.update({'materials':materials})
+            if doc.get('measurement_coordinates') is not None: params['measurement_coordinates']=doc.get('measurement_coordinates')
         experiment_name = (
             item.get('experiment_name') or item.get('experiment_type') or
             item.get('name') or item.get('measurement_mode') or
-            doc.get('experiment_name') or technique.lower()
+            doc.get('experiment_name') or ('rgb' if key == 'thorcam' else technique.lower())
         )
         steps.append({
             'step_id':key.upper(),
@@ -300,7 +305,11 @@ def _create_next_task(db: Session, exp: Experiment):
         machine=Machine(machine_id=step['machine_id'],name=step['machine_id'].replace('-',' ').title(),status='unknown')
         db.add(machine); db.flush()
     task_id=f"task-{exp.experiment_id}-{next_index+1:03d}-{uuid.uuid4().hex[:8]}"
-    destination=f"data/{exp.experiment_id}/{step['step_id'].lower()}"
+    experiment_name = str(step.get('experiment_name') or doc.get('experiment_name') or doc.get('description') or exp.name or exp.experiment_id)
+    if str(step.get('operation') or '').lower() == 'camera.capture':
+        destination=f"data/{exp.experiment_id}/{exp.experiment_id}_{experiment_name}"
+    else:
+        destination=f"data/{exp.experiment_id}/{step['step_id'].lower()}"
     instrument_id = step.get('instrument_id')
     if not instrument_id:
         configured = _station_dirs().get(step['machine_id'], {}).get('instruments', [])
@@ -316,8 +325,8 @@ def _create_next_task(db: Session, exp: Experiment):
         elif len(configured_ids) == 1:
             instrument_id = configured_ids[0]
     parameters = dict(step.get('parameters') or {})
-    parameters.setdefault('output_path', destination)
-    experiment_name = str(step.get('experiment_name') or doc.get('experiment_name') or doc.get('description') or exp.name or exp.experiment_id)
+    if str(step.get('operation') or '').lower() != 'camera.capture':
+        parameters.setdefault('output_path', destination)
     sample_id = step.get('sample_id') or doc.get('sample_id')
     operator_instructions = step.get('operator_instructions') or doc.get('operator_instructions')
     instruction={
