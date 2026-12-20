@@ -4,6 +4,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 import yaml
 
 from app.database.session import get_db
@@ -40,52 +41,69 @@ def _experiment_payload(exp: Experiment, db: Session):
     }
 
 def serialize_campaign(campaign: Campaign, db: Session):
-    experiments = db.query(Experiment).filter(Experiment.campaign_id == campaign.id).order_by(Experiment.campaign_order).all()
-    counts = {"total": len(experiments), "completed": 0, "running": 0, "failed": 0, "skipped": 0, "remaining": 0}
-    rows = []
-    for exp in experiments:
-        counts["completed"] += int(exp.status == "completed")
-        counts["running"] += int(exp.status == "running")
-        counts["failed"] += int(exp.status == "needs_attention")
-        counts["skipped"] += int(exp.status == "skipped")
-        counts["remaining"] += int(exp.status not in ("completed", "skipped"))
-        rows.append({
-            "experiment_id": exp.experiment_id, "source_experiment_id": exp.source_experiment_id,
-            "name": exp.name, "status": exp.status, "campaign_order": exp.campaign_order
-        })
-    current = next((row for row in rows if row["experiment_id"] == campaign.current_experiment_id), None)
+    base_query = db.query(Experiment).filter(Experiment.campaign_id == campaign.id)
+    status_counts = dict(
+        db.query(Experiment.status, func.count(Experiment.id))
+        .filter(Experiment.campaign_id == campaign.id)
+        .group_by(Experiment.status)
+        .all()
+    )
+    total = sum(status_counts.values())
+    counts = {
+        "total": total,
+        "completed": status_counts.get("completed", 0),
+        "running": status_counts.get("running", 0),
+        "failed": status_counts.get("needs_attention", 0),
+        "skipped": status_counts.get("skipped", 0),
+        "remaining": total - status_counts.get("completed", 0) - status_counts.get("skipped", 0),
+    }
+    current = None
     current_failure = None
-    if campaign.current_experiment_id:
-        current_exp = db.query(Experiment).filter_by(experiment_id=campaign.current_experiment_id).first()
-        if current_exp:
-            failed_task = db.query(Task).filter(Task.experiment_id == current_exp.id).order_by(Task.id.desc()).first()
-            if failed_task and failed_task.status in ("failed", "blocked", "cancelled"):
-                current_failure = {
-                    "experiment_id": current_exp.experiment_id, "source_experiment_id": current_exp.source_experiment_id,
-                    "task_id": failed_task.task_id, "step_id": failed_task.step_id,
-                    "task_name": failed_task.name, "error": failed_task.error, "status": failed_task.status
-                }
     current_detail = None
     if campaign.current_experiment_id:
         current_exp = db.query(Experiment).filter_by(experiment_id=campaign.current_experiment_id).first()
         if current_exp:
+            current = {
+                "experiment_id": current_exp.experiment_id,
+                "source_experiment_id": current_exp.source_experiment_id,
+                "name": current_exp.name,
+                "status": current_exp.status,
+                "campaign_order": current_exp.campaign_order,
+            }
+            failed_task = db.query(Task).filter(Task.experiment_id == current_exp.id).order_by(Task.id.desc()).first()
+            if failed_task and failed_task.status in ("failed", "blocked", "cancelled"):
+                current_failure = {
+                    "experiment_id": current_exp.experiment_id,
+                    "source_experiment_id": current_exp.source_experiment_id,
+                    "task_id": failed_task.task_id,
+                    "step_id": failed_task.step_id,
+                    "task_name": failed_task.name,
+                    "error": failed_task.error,
+                    "status": failed_task.status,
+                }
             current_detail = _experiment_payload(current_exp, db)
     return {
-        "id": campaign.id, "campaign_id": campaign.campaign_id, "name": campaign.name,
-        "description": campaign.description, "status": campaign.status,
-        "current_experiment_id": campaign.current_experiment_id, "current_experiment": current,
+        "id": campaign.id,
+        "campaign_id": campaign.campaign_id,
+        "name": campaign.name,
+        "description": campaign.description,
+        "status": campaign.status,
+        "current_experiment_id": campaign.current_experiment_id,
+        "current_experiment": current,
         "current_experiment_detail": current_detail,
-        "failure_policy": campaign.failure_policy, "stop_reason": campaign.stop_reason,
+        "failure_policy": campaign.failure_policy,
+        "stop_reason": campaign.stop_reason,
         "created_at": campaign.created_at.isoformat() if campaign.created_at else None,
-        "counts": counts, "experiments": rows, "current_failure": current_failure
+        "counts": counts,
     }
 
 class CampaignImport(BaseModel):
     campaign_id: str
 
 def _safe_campaign_dir(campaign_id: str) -> Path:
-    if not campaign_id or not campaign_id.replace("-", "").replace("_", "").isalnum():
-        raise HTTPException(422, "Campaign ID contains unsupported characters.")
+    import re
+    if not campaign_id or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{2,79}", campaign_id):
+        raise HTTPException(422, "Campaign ID must contain 3–80 letters, numbers, underscores or hyphens.")
     root = _campaign_root().resolve()
     candidate = (root / campaign_id).resolve()
     if root not in candidate.parents or not candidate.is_dir():
@@ -115,9 +133,16 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
             raise ValueError("Generation manifest contains no experiment_ids.")
         if str(manifest.get("campaign_id") or campaign_id) != campaign_id:
             raise ValueError("Campaign ID differs between master YAML and generation manifest.")
+        if campaign_id != folder.name:
+            raise ValueError("Campaign ID in metadata must match its shared-storage folder name.")
+        import re
+        if len(set(map(str, experiment_ids))) != len(experiment_ids):
+            raise ValueError("Generation manifest contains duplicate experiment IDs.")
         prepared = []
         for order, source_id in enumerate(experiment_ids, 1):
             source_id = str(source_id)
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", source_id):
+                raise ValueError(f"Unsupported experiment ID in generation manifest: {source_id!r}")
             source_path = folder / "experiments" / source_id / "experiment_setup.yaml"
             if not source_path.is_file():
                 raise ValueError(f"Missing experiment setup: experiments/{source_id}/experiment_setup.yaml")
