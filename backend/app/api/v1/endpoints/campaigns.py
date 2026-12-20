@@ -1,0 +1,270 @@
+from __future__ import annotations
+import json
+from pathlib import Path
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+import yaml
+
+from app.database.session import get_db
+from app.models import Campaign, Experiment, Task, TaskEvent
+from app.services_orchestration import SHARED_ROOT, parse_experiment_yaml
+from app.core.config import APP_CONFIG
+
+router = APIRouter()
+
+def _campaign_root() -> Path:
+    return Path(APP_CONFIG.get("paths", {}).get("campaigns_root") or SHARED_ROOT).expanduser()
+
+def _experiment_payload(exp: Experiment, db: Session):
+    tasks = db.query(Task).filter(Task.experiment_id == exp.id).order_by(Task.id).all()
+    try:
+        _, steps = parse_experiment_yaml(exp.source_yaml or "")
+        planned = [{"step_id": s["step_id"], "name": s["name"], "operation": s["operation"], "machine_id": s["machine_id"]} for s in steps]
+    except Exception:
+        planned = []
+    return {
+        "id": exp.id, "experiment_id": exp.experiment_id, "source_experiment_id": exp.source_experiment_id,
+        "name": exp.name, "status": exp.status, "campaign_id": exp.campaign.campaign_id if exp.campaign else None,
+        "campaign_order": exp.campaign_order, "control_command": exp.control_command,
+        "current_step_index": exp.current_step_index, "planned_steps": planned,
+        "tasks": [{
+            "id": t.id, "task_id": t.task_id, "step_id": t.step_id, "name": t.name,
+            "operation": t.operation or t.task_type, "status": t.status,
+            "machine_id": t.machine.machine_id if t.machine else None,
+            "error": t.error, "output_files": t.output_files,
+            "created_at": t.created_at.isoformat() if t.created_at else None,
+            "started_at": t.started_at.isoformat() if t.started_at else None,
+            "completed_at": t.completed_at.isoformat() if t.completed_at else None,
+        } for t in tasks]
+    }
+
+def serialize_campaign(campaign: Campaign, db: Session):
+    experiments = db.query(Experiment).filter(Experiment.campaign_id == campaign.id).order_by(Experiment.campaign_order).all()
+    counts = {"total": len(experiments), "completed": 0, "running": 0, "failed": 0, "skipped": 0, "remaining": 0}
+    rows = []
+    for exp in experiments:
+        counts["completed"] += int(exp.status == "completed")
+        counts["running"] += int(exp.status == "running")
+        counts["failed"] += int(exp.status == "needs_attention")
+        counts["skipped"] += int(exp.status == "skipped")
+        counts["remaining"] += int(exp.status not in ("completed", "skipped"))
+        rows.append({
+            "experiment_id": exp.experiment_id, "source_experiment_id": exp.source_experiment_id,
+            "name": exp.name, "status": exp.status, "campaign_order": exp.campaign_order
+        })
+    current = next((row for row in rows if row["experiment_id"] == campaign.current_experiment_id), None)
+    return {
+        "id": campaign.id, "campaign_id": campaign.campaign_id, "name": campaign.name,
+        "description": campaign.description, "status": campaign.status,
+        "current_experiment_id": campaign.current_experiment_id, "current_experiment": current,
+        "failure_policy": campaign.failure_policy, "stop_reason": campaign.stop_reason,
+        "created_at": campaign.created_at.isoformat() if campaign.created_at else None,
+        "counts": counts, "experiments": rows
+    }
+
+class CampaignImport(BaseModel):
+    campaign_id: str
+
+def _safe_campaign_dir(campaign_id: str) -> Path:
+    if not campaign_id or not campaign_id.replace("-", "").replace("_", "").isalnum():
+        raise HTTPException(422, "Campaign ID contains unsupported characters.")
+    root = _campaign_root().resolve()
+    candidate = (root / campaign_id).resolve()
+    if root not in candidate.parents or not candidate.is_dir():
+        raise HTTPException(404, f"Campaign folder '{campaign_id}' was not found under configured campaigns_root.")
+    return candidate
+
+@router.get("")
+def list_campaigns(db: Session = Depends(get_db)):
+    return [serialize_campaign(c, db) for c in db.query(Campaign).order_by(Campaign.created_at.desc()).all()]
+
+@router.post("/import", status_code=201)
+def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
+    folder = _safe_campaign_dir(payload.campaign_id)
+    master_path = folder / "campaign_master.yaml"
+    if not master_path.is_file():
+        master_path = folder / "experiment_setup.yaml"
+    manifest_path = folder / "experiments" / "generation_manifest.yaml"
+    if not master_path.is_file() or not manifest_path.is_file():
+        raise HTTPException(422, "Campaign must contain campaign_master.yaml and experiments/generation_manifest.yaml.")
+    try:
+        master = yaml.safe_load(master_path.read_text(encoding="utf-8")) or {}
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+        meta = master.get("campaign") or {}
+        campaign_id = str(meta.get("id") or manifest.get("campaign_id") or folder.name)
+        experiment_ids = manifest.get("experiment_ids") or []
+        if not isinstance(experiment_ids, list) or not experiment_ids:
+            raise ValueError("Generation manifest contains no experiment_ids.")
+        if str(manifest.get("campaign_id") or campaign_id) != campaign_id:
+            raise ValueError("Campaign ID differs between master YAML and generation manifest.")
+        prepared = []
+        for order, source_id in enumerate(experiment_ids, 1):
+            source_id = str(source_id)
+            source_path = folder / "experiments" / source_id / "experiment_setup.yaml"
+            if not source_path.is_file():
+                raise ValueError(f"Missing experiment setup: experiments/{source_id}/experiment_setup.yaml")
+            doc = yaml.safe_load(source_path.read_text(encoding="utf-8")) or {}
+            if str(doc.get("experiment_id") or "") != source_id:
+                raise ValueError(f"Experiment ID in {source_path} does not match manifest entry {source_id}.")
+            if str(doc.get("campaign_id") or campaign_id) != campaign_id:
+                raise ValueError(f"Experiment {source_id} references another campaign.")
+            # EXP_0001 numbering restarts in each campaign. Use an internal, campaign-scoped ID.
+            runtime_id = f"{campaign_id}__{source_id}"
+            doc["experiment_id"] = runtime_id
+            source_yaml = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+            parse_experiment_yaml(source_yaml)
+            prepared.append((runtime_id, source_id, source_yaml, doc, order, source_path))
+    except Exception as exc:
+        raise HTTPException(422, f"Campaign validation failed: {exc}")
+    if db.query(Campaign).filter_by(campaign_id=campaign_id).first():
+        raise HTTPException(409, f"Campaign {campaign_id} has already been imported.")
+    duplicates = [runtime_id for runtime_id, *_ in prepared if db.query(Experiment).filter_by(experiment_id=runtime_id).first()]
+    if duplicates:
+        raise HTTPException(409, f"Some campaign experiments are already imported: {', '.join(duplicates[:5])}")
+    campaign = Campaign(
+        campaign_id=campaign_id, name=str(meta.get("name") or campaign_id),
+        description=meta.get("objective"), yaml_path=str(master_path), status="imported",
+        execution_order=json.dumps([item[1] for item in prepared]), failure_policy="pause"
+    )
+    db.add(campaign)
+    db.flush()
+    for runtime_id, source_id, source_yaml, doc, order, source_path in prepared:
+        db.add(Experiment(
+            experiment_id=runtime_id, source_experiment_id=source_id, name=source_id,
+            campaign_id=campaign.id, campaign_order=order, status="queued",
+            source_yaml=source_yaml, source_path=str(source_path),
+            data_path=str(SHARED_ROOT / "data" / runtime_id),
+            control_command="run", current_step_index=0
+        ))
+    db.commit()
+    db.refresh(campaign)
+    return serialize_campaign(campaign, db)
+
+@router.get("/{campaign_id}")
+def get_campaign(campaign_id: str, db: Session = Depends(get_db)):
+    campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
+    if not campaign: raise HTTPException(404, "Campaign not found.")
+    return serialize_campaign(campaign, db)
+
+@router.post("/{campaign_id}/start")
+def start_campaign(campaign_id: str, db: Session = Depends(get_db)):
+    campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
+    if not campaign: raise HTTPException(404, "Campaign not found.")
+    if campaign.status not in ("imported", "paused"): raise HTTPException(409, f"Cannot start campaign in state {campaign.status}.")
+    current = db.query(Experiment).filter(
+        Experiment.campaign_id == campaign.id,
+        Experiment.status.notin_(["completed", "skipped"])
+    ).order_by(Experiment.campaign_order).first()
+    if current is None:
+        campaign.status = "completed"
+        campaign.current_experiment_id = None
+    else:
+        campaign.status = "running"
+        campaign.current_experiment_id = current.experiment_id
+        if current.status in ("queued", "ready", "planned", "paused"): current.status = "running"
+    db.commit()
+    return serialize_campaign(campaign, db)
+
+@router.post("/{campaign_id}/pause")
+def pause_campaign(campaign_id: str, db: Session = Depends(get_db)):
+    campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
+    if not campaign or campaign.status != "running": raise HTTPException(409, "Only a running campaign can be paused.")
+    campaign.status = "paused"
+    current = db.query(Experiment).filter_by(experiment_id=campaign.current_experiment_id).first()
+    if current and current.status == "running": current.status = "paused"
+    db.commit()
+    return serialize_campaign(campaign, db)
+
+@router.post("/{campaign_id}/resume")
+def resume_campaign(campaign_id: str, db: Session = Depends(get_db)):
+    campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
+    if not campaign or campaign.status != "paused": raise HTTPException(409, "Only a paused campaign can be resumed.")
+    campaign.status = "running"
+    current = db.query(Experiment).filter_by(experiment_id=campaign.current_experiment_id).first()
+    if current and current.status == "paused": current.status = "running"
+    db.commit()
+    return serialize_campaign(campaign, db)
+
+@router.post("/{campaign_id}/stop")
+def stop_campaign(campaign_id: str, db: Session = Depends(get_db)):
+    campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
+    if not campaign: raise HTTPException(404, "Campaign not found.")
+    if campaign.status in ("completed", "stopped"): raise HTTPException(409, f"Campaign is already {campaign.status}.")
+    campaign.status = "stopped"
+    campaign.stop_reason = "Stopped by operator."
+    current = db.query(Experiment).filter_by(experiment_id=campaign.current_experiment_id).first()
+    if current and current.status not in ("completed", "skipped"):
+        current.status = "aborted"
+        current.control_command = "abort"
+    db.commit()
+    return serialize_campaign(campaign, db)
+
+@router.post("/{campaign_id}/experiments/{experiment_id}/retry")
+def retry_experiment(campaign_id: str, experiment_id: str, db: Session = Depends(get_db)):
+    campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
+    exp = db.query(Experiment).filter_by(experiment_id=experiment_id, campaign_id=campaign.id if campaign else -1).first()
+    if not campaign or not exp or campaign.current_experiment_id != exp.experiment_id:
+        raise HTTPException(404, "Current campaign experiment not found.")
+    if campaign.status != "needs_attention" or exp.status != "needs_attention":
+        raise HTTPException(409, "Only the failed current experiment can be retried.")
+    failed_task = db.query(Task).filter(Task.experiment_id == exp.id).order_by(Task.id.desc()).first()
+    if not failed_task or failed_task.status not in ("failed", "blocked", "cancelled"):
+        raise HTTPException(409, "No failed task is available to retry.")
+    # Retain failed-attempt record but exclude it from the latest-attempt gate.
+    failed_task.status = "retry_superseded"
+    db.add(TaskEvent(task_id=failed_task.id, event_type="retry_requested",
+                     message="Operator requested retry; failed attempt retained in task history."))
+    exp.current_step_index = max(0, exp.current_step_index - 1)
+    exp.status = "running"
+    campaign.status = "running"
+    db.commit()
+    return serialize_campaign(campaign, db)
+
+@router.post("/{campaign_id}/experiments/{experiment_id}/skip")
+def skip_experiment(campaign_id: str, experiment_id: str, db: Session = Depends(get_db)):
+    campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
+    exp = db.query(Experiment).filter_by(experiment_id=experiment_id, campaign_id=campaign.id if campaign else -1).first()
+    if not campaign or not exp or campaign.current_experiment_id != exp.experiment_id:
+        raise HTTPException(404, "Current campaign experiment not found.")
+    if campaign.status != "needs_attention" or exp.status != "needs_attention":
+        raise HTTPException(409, "Only the failed current experiment can be skipped.")
+    failed_task = db.query(Task).filter(Task.experiment_id == exp.id).order_by(Task.id.desc()).first()
+    if failed_task:
+        db.add(TaskEvent(task_id=failed_task.id, event_type="experiment_skipped",
+                         message="Operator chose to skip this experiment and continue the campaign."))
+    exp.status = "skipped"
+    next_exp = db.query(Experiment).filter(
+        Experiment.campaign_id == campaign.id,
+        Experiment.campaign_order > exp.campaign_order,
+        Experiment.status.notin_(["completed", "skipped"])
+    ).order_by(Experiment.campaign_order).first()
+    if next_exp:
+        campaign.current_experiment_id = next_exp.experiment_id
+        next_exp.status = "running"
+        campaign.status = "running"
+    else:
+        campaign.current_experiment_id = None
+        campaign.status = "completed"
+    db.commit()
+    return serialize_campaign(campaign, db)
+
+@router.get("/{campaign_id}/experiments")
+def campaign_experiments(campaign_id: str, offset: int = 0, limit: int = 10, db: Session = Depends(get_db)):
+    campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
+    if not campaign: raise HTTPException(404, "Campaign not found.")
+    query = db.query(Experiment).filter(Experiment.campaign_id == campaign.id).order_by(Experiment.campaign_order)
+    limit = max(1, min(limit, 100))
+    offset = max(0, offset)
+    items = query.offset(offset).limit(limit).all()
+    return {"total": query.count(), "offset": offset, "limit": limit,
+            "experiments": [{"experiment_id": e.experiment_id, "source_experiment_id": e.source_experiment_id,
+                             "name": e.name, "status": e.status, "campaign_order": e.campaign_order}
+                            for e in items]}
+
+@router.get("/{campaign_id}/experiments/{experiment_id}")
+def get_campaign_experiment(campaign_id: str, experiment_id: str, db: Session = Depends(get_db)):
+    campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
+    exp = db.query(Experiment).filter_by(experiment_id=experiment_id, campaign_id=campaign.id if campaign else -1).first()
+    if not campaign or not exp: raise HTTPException(404, "Campaign experiment not found.")
+    return _experiment_payload(exp, db)
