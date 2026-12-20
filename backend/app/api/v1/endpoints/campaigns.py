@@ -211,11 +211,11 @@ def retry_experiment(campaign_id: str, experiment_id: str, db: Session = Depends
     failed_task = db.query(Task).filter(Task.experiment_id == exp.id).order_by(Task.id.desc()).first()
     if not failed_task or failed_task.status not in ("failed", "blocked", "cancelled"):
         raise HTTPException(409, "No failed task is available to retry.")
-    # Retain failed-attempt record but exclude it from the latest-attempt gate.
-    failed_task.status = "retry_superseded"
+    # Preserve the failed task exactly as reported. The orchestrator will issue a
+    # fresh task ID for the same workflow step, retaining both attempts in history.
     db.add(TaskEvent(task_id=failed_task.id, event_type="retry_requested",
-                     message="Operator requested retry; failed attempt retained in task history."))
-    exp.current_step_index = max(0, exp.current_step_index - 1)
+                     message="Operator requested retry; a new task attempt will be issued."))
+    exp.retry_step_index = max(0, exp.current_step_index - 1)
     exp.status = "running"
     campaign.status = "running"
     db.commit()
