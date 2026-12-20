@@ -54,13 +54,24 @@ def serialize_campaign(campaign: Campaign, db: Session):
             "name": exp.name, "status": exp.status, "campaign_order": exp.campaign_order
         })
     current = next((row for row in rows if row["experiment_id"] == campaign.current_experiment_id), None)
+    current_failure = None
+    if campaign.current_experiment_id:
+        current_exp = db.query(Experiment).filter_by(experiment_id=campaign.current_experiment_id).first()
+        if current_exp:
+            failed_task = db.query(Task).filter(Task.experiment_id == current_exp.id).order_by(Task.id.desc()).first()
+            if failed_task and failed_task.status in ("failed", "blocked", "cancelled"):
+                current_failure = {
+                    "experiment_id": current_exp.experiment_id, "source_experiment_id": current_exp.source_experiment_id,
+                    "task_id": failed_task.task_id, "step_id": failed_task.step_id,
+                    "task_name": failed_task.name, "error": failed_task.error, "status": failed_task.status
+                }
     return {
         "id": campaign.id, "campaign_id": campaign.campaign_id, "name": campaign.name,
         "description": campaign.description, "status": campaign.status,
         "current_experiment_id": campaign.current_experiment_id, "current_experiment": current,
         "failure_policy": campaign.failure_policy, "stop_reason": campaign.stop_reason,
         "created_at": campaign.created_at.isoformat() if campaign.created_at else None,
-        "counts": counts, "experiments": rows
+        "counts": counts, "experiments": rows, "current_failure": current_failure
     }
 
 class CampaignImport(BaseModel):
