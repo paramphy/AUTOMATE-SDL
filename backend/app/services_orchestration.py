@@ -275,8 +275,10 @@ def _sync_task_status(db: Session, task: Task):
     path=_status_file(task); data=_read_json(path)
     if not data or data.get('task_id') != task.task_id: return False
     if data.get('machine_id') and task.machine and data['machine_id'] != task.machine.machine_id: return False
-    state=str(data.get('state','')).lower()
-    if state not in {'pending','running','completed','failed'}: return False
+    # Stations currently publish task lifecycle under "status"; accept both
+    # "state" (legacy/future protocol) and "status" to keep the file contract compatible.
+    state=str(data.get('state') or data.get('status') or '').strip().lower()
+    if state not in {'pending','waiting_for_operator','running','blocked','completed','failed','cancelled'}: return False
     changed=state != task.status
     if changed:
         old=task.status; task.status=state; _event(db,task,f'{old}_to_{state}',data.get('detail') or data.get('message'))
@@ -367,7 +369,7 @@ def orchestration_tick():
             if exp.status=='running':
                 # If a task exists for the most recently issued step, wait for it to complete.
                 exp_tasks=db.query(Task).filter(Task.experiment_id==exp.id).order_by(Task.id).all()
-                if exp_tasks and exp_tasks[-1].status=='failed':
+                if exp_tasks and exp_tasks[-1].status in ('failed', 'blocked', 'cancelled'):
                     exp.status='needs_attention'
                 else:
                     _create_next_task(db,exp)
