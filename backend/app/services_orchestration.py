@@ -45,11 +45,12 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
         technique=str(item.get('technique') or '').strip()
         if not technique: continue
         key=_normal(technique)
-        machine=routes.get(key)
+        route_key = 'thorcam' if key == 'thorlabs_camera' else key
+        machine=routes.get(route_key) or routes.get(key)
         if not machine:
             raise ValueError(f"No station route configured for characterization technique '{technique}'. Add it to routes in orchestration_config.yaml.")
         params={k:v for k,v in item.items() if k not in ('technique','enabled', 'experiment_name', 'experiment_type', 'sample_id', 'operator_instructions', 'instrument_id')}
-        if key == 'thorcam':
+        if key in ('thorcam', 'thorlabs_camera'):
             # ThorCam captures RGB images; its station consumes exposure_ms and gain.
             params.setdefault('exposure_ms', 500.0)
             params.setdefault('gain', 0)
@@ -59,7 +60,7 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
         experiment_name = (
             item.get('experiment_name') or item.get('experiment_type') or
             item.get('name') or item.get('measurement_mode') or
-            doc.get('experiment_name') or ('rgb' if key == 'thorcam' else technique.lower())
+            doc.get('experiment_name') or ('rgb' if key in ('thorcam', 'thorlabs_camera') else technique.lower())
         )
         steps.append({
             'step_id':key.upper(),
@@ -69,7 +70,7 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
             'experiment_name':str(experiment_name),
             'sample_id':item.get('sample_id') or doc.get('sample_id'),
             'operator_instructions':item.get('operator_instructions') or doc.get('operator_instructions'),
-            'operation':operation_names.get(key, key),
+            'operation':operation_names.get(key, operation_names.get(route_key, 'camera.capture' if key == 'thorlabs_camera' else key)),
             'parameters':params,
         })
     return steps
@@ -305,12 +306,10 @@ def _create_next_task(db: Session, exp: Experiment):
     if not machine:
         machine=Machine(machine_id=step['machine_id'],name=step['machine_id'].replace('-',' ').title(),status='unknown')
         db.add(machine); db.flush()
+    experiment_type = str(step.get('experiment_name') or step.get('experiment_type') or ('rgb' if str(step.get('operation') or '').lower() == 'camera.capture' else step['step_id'].lower()))
+    experiment_name = str(step.get('experiment_name') or experiment_type)
+    destination=f"data/{exp.experiment_id}/{exp.experiment_id}_{experiment_type}"
     task_id=f"task-{exp.experiment_id}-{next_index+1:03d}-{uuid.uuid4().hex[:8]}"
-    experiment_name = str(step.get('experiment_name') or doc.get('experiment_name') or doc.get('description') or exp.name or exp.experiment_id)
-    if str(step.get('operation') or '').lower() == 'camera.capture':
-        destination=f"data/{exp.experiment_id}/{exp.experiment_id}_{experiment_name}"
-    else:
-        destination=f"data/{exp.experiment_id}/{step['step_id'].lower()}"
     instrument_id = step.get('instrument_id')
     if not instrument_id:
         configured = _station_dirs().get(step['machine_id'], {}).get('instruments', [])
@@ -336,6 +335,9 @@ def _create_next_task(db: Session, exp: Experiment):
       'machine_id':step['machine_id'],
       'instrument_id':instrument_id,
       'experiment_name':experiment_name,
+      'experiment_type':experiment_type,
+      'source_experiment_id':exp.source_experiment_id or exp.experiment_id,
+      'campaign_id':exp.campaign.campaign_id if exp.campaign else None,
       'experiment_id':exp.experiment_id,
       'sample_id':sample_id,
       'step_id':step['step_id'],
@@ -348,7 +350,8 @@ def _create_next_task(db: Session, exp: Experiment):
     task=Task(task_id=task_id,step_id=step['step_id'],name=step['name'],task_type=step['operation'],operation=step['operation'],parameters=parameters,destination=destination,status='pending',machine_id=machine.id,experiment_id=exp.id)
     db.add(task); db.flush(); _event(db,task,'issued','Task instruction published; awaiting station execution/sample confirmation.')
     _atomic_json(_instruction_file(task),instruction)
-    exp.current_step_index=next_index+1
+    exp.current_step_index=max(exp.current_step_index, next_index+1)
+    exp.retry_step_index=None
 
 def _refresh_demo_heartbeats():
     if not load_config().get('settings', {}).get('demo_mode_enabled', False): return
