@@ -28,10 +28,10 @@ stations:
     instruments: [SPUTTERING]
   SULFURIZATION-PC:
     name: Sulfurization PC
-    instruments: [SULFURIZATION]
+    instruments: [SULFURIZATION, THORCAM]
   HYPERSPECTRAL-PC:
     name: Hyperspectral PC
-    instruments: [HYPERSPECTRAL, THORCAM]
+    instruments: [HYPERSPECTRAL]
   RAMAN-PC:
     name: Raman PC
     instruments: [RAMAN]
@@ -62,7 +62,7 @@ routes:
   raman: RAMAN-PC
   sem_eds: SEM-EDS-PC
   profilometry: PROFILOMETRY-PC
-  thorcam: HYPERSPECTRAL-PC
+  thorcam: SULFURIZATION-PC
   demo_measurement: DEMO-PC
   demo_analysis: DEMO-PC
 
@@ -70,6 +70,6 @@ routes:
 operations:
   sputtering: sputtering
   sulfurization: sulfurization
-  thorcam: thorcam
+  thorcam: camera.capture
   demo_measurement: demo_measurement
   demo_analysis: demo_analysis
