@@ -48,10 +48,25 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
         machine=routes.get(key)
         if not machine:
             raise ValueError(f"No station route configured for characterization technique '{technique}'. Add it to routes in orchestration_config.yaml.")
-        params={k:v for k,v in item.items() if k not in ('technique','enabled')}
+        params={k:v for k,v in item.items() if k not in ('technique','enabled', 'experiment_name', 'experiment_type', 'sample_id', 'operator_instructions', 'instrument_id')}
         params.update({'materials':materials})
         if doc.get('measurement_coordinates') is not None: params['measurement_coordinates']=doc.get('measurement_coordinates')
-        steps.append({'step_id':key.upper(),'name':f"{technique.replace('_',' ').title()} characterization",'machine_id':machine,'operation':operation_names.get(key, key),'parameters':params})
+        experiment_name = (
+            item.get('experiment_name') or item.get('experiment_type') or
+            item.get('name') or item.get('measurement_mode') or
+            doc.get('experiment_name') or technique.lower()
+        )
+        steps.append({
+            'step_id':key.upper(),
+            'name':f"{technique.replace('_',' ').title()} characterization",
+            'machine_id':machine,
+            'instrument_id':item.get('instrument_id'),
+            'experiment_name':str(experiment_name),
+            'sample_id':item.get('sample_id') or doc.get('sample_id'),
+            'operator_instructions':item.get('operator_instructions') or doc.get('operator_instructions'),
+            'operation':operation_names.get(key, key),
+            'parameters':params,
+        })
     return steps
 
 def parse_experiment_yaml(text: str):
@@ -284,15 +299,44 @@ def _create_next_task(db: Session, exp: Experiment):
     if not machine:
         machine=Machine(machine_id=step['machine_id'],name=step['machine_id'].replace('-',' ').title(),status='unknown')
         db.add(machine); db.flush()
-    task_id=f"{exp.experiment_id}-{next_index+1:03d}-{uuid.uuid4().hex[:8]}"
+    task_id=f"task-{exp.experiment_id}-{next_index+1:03d}-{uuid.uuid4().hex[:8]}"
     destination=f"data/{exp.experiment_id}/{step['step_id'].lower()}"
-    task=Task(task_id=task_id,step_id=step['step_id'],name=step['name'],task_type=step['operation'],operation=step['operation'],parameters=step['parameters'],destination=destination,status='pending',machine_id=machine.id,experiment_id=exp.id)
-    db.add(task); db.flush(); _event(db,task,'issued','Task instruction published; awaiting station execution/sample confirmation.')
+    instrument_id = step.get('instrument_id')
+    if not instrument_id:
+        configured = _station_dirs().get(step['machine_id'], {}).get('instruments', [])
+        if isinstance(configured, dict):
+            configured_ids = list(configured.keys())
+        else:
+            configured_ids = list(configured)
+        matching = [value for value in configured_ids if _normal(str(value)) == _normal(str(step.get('step_id', '')))]
+        if not matching:
+            matching = [value for value in configured_ids if _normal(str(value)) == _normal(str(step.get('operation', '')))]
+        if len(matching) == 1:
+            instrument_id = matching[0]
+        elif len(configured_ids) == 1:
+            instrument_id = configured_ids[0]
+    parameters = dict(step.get('parameters') or {})
+    parameters.setdefault('output_path', destination)
+    experiment_name = str(step.get('experiment_name') or doc.get('experiment_name') or doc.get('description') or exp.name or exp.experiment_id)
+    sample_id = step.get('sample_id') or doc.get('sample_id')
+    operator_instructions = step.get('operator_instructions') or doc.get('operator_instructions')
     instruction={
-      'protocol_version':'1.0','task_id':task_id,'experiment_id':exp.experiment_id,
-      'step_id':step['step_id'],'machine_id':step['machine_id'],'operation':step['operation'],
-      'parameters':step['parameters'],'destination':destination,'created_at':utcnow().isoformat()
+      'protocol_version':'1.0',
+      'task_id':task_id,
+      'machine_id':step['machine_id'],
+      'instrument_id':instrument_id,
+      'experiment_name':experiment_name,
+      'experiment_id':exp.experiment_id,
+      'sample_id':sample_id,
+      'step_id':step['step_id'],
+      'operation':step['operation'],
+      'operator_instructions':operator_instructions or f"Prepare the sample for {step['name']}, check the instrument, then press Ready / Start.",
+      'parameters':parameters,
+      'destination':destination,
+      'created_at':utcnow().isoformat(),
     }
+    task=Task(task_id=task_id,step_id=step['step_id'],name=step['name'],task_type=step['operation'],operation=step['operation'],parameters=parameters,destination=destination,status='pending',machine_id=machine.id,experiment_id=exp.id)
+    db.add(task); db.flush(); _event(db,task,'issued','Task instruction published; awaiting station execution/sample confirmation.')
     _atomic_json(_instruction_file(task),instruction)
     exp.current_step_index=next_index+1
 
