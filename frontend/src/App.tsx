@@ -137,6 +137,9 @@ function CampaignSummaryCard({campaign,busy,onAction,onSelect}:{campaign:Campaig
   <div className="campaign-progress-meta"><span>{counts.completed} of {counts.total} experiments completed</span><b>{progress}%</b></div>
   <div className="campaign-progress"><span style={{width:progress+'%'}}/></div>
   {current&&<div className="current-experiment"><small>Current experiment</small><b>{current.source_experiment_id||current.experiment_id}</b><Pill value={niceStatus(current.status)}/></div>}
+  {campaign.current_experiment_detail&&<div className="campaign-current-workflow">
+   <WorkflowDiagram tasks={campaign.current_experiment_detail.tasks||[]} plannedSteps={campaign.current_experiment_detail.planned_steps||[]}/>
+  </div>}
   {failed&&<div className="failure-panel">
    <div className="failure-heading"><AlertCircle size={17}/><b>Experiment needs attention</b></div>
    <b>{failed.source_experiment_id||failed.experiment_id} · {failed.task_name}</b>
