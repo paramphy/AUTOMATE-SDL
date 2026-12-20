@@ -21,9 +21,9 @@ from typing import Any
 # ---------------------------- Station configuration -------------------------
 MACHINE_ID = "SULFURIZATION-PC"
 INSTRUMENT_ID = "THORCAM"
-# SULFURIZATION-PC hosts more than one station process. The Sulfurization
-# station owns the shared machine heartbeat; ThorCam publishes only its own.
-PUBLISH_MACHINE_HEARTBEAT = False
+# ThorCam is the designated owner of the shared SULFURIZATION-PC machine
+# heartbeat. Other station processes on this PC must set this to False.
+PUBLISH_MACHINE_HEARTBEAT = True
 SHARED_FOLDER = Path(r"\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration")
 POLL_INTERVAL_S = 2.0
 HEARTBEAT_INTERVAL_S = 10.0
