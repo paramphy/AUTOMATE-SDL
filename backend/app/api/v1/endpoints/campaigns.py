@@ -60,6 +60,8 @@ def serialize_campaign(campaign: Campaign, db: Session):
     current = None
     current_failure = None
     current_detail = None
+    upcoming = []
+    current_exp = None
     if campaign.current_experiment_id:
         current_exp = db.query(Experiment).filter_by(experiment_id=campaign.current_experiment_id).first()
         if current_exp:
@@ -82,6 +84,14 @@ def serialize_campaign(campaign: Campaign, db: Session):
                     "status": failed_task.status,
                 }
             current_detail = _experiment_payload(current_exp, db)
+    next_query = base_query.filter(Experiment.status.notin_(["completed", "skipped"]))
+    if current_exp is not None:
+        next_query = next_query.filter(Experiment.campaign_order > current_exp.campaign_order)
+    upcoming = [
+        {"experiment_id": e.experiment_id, "source_experiment_id": e.source_experiment_id,
+         "name": e.name, "status": e.status, "campaign_order": e.campaign_order}
+        for e in next_query.order_by(Experiment.campaign_order).limit(3).all()
+    ]
     return {
         "id": campaign.id,
         "campaign_id": campaign.campaign_id,
