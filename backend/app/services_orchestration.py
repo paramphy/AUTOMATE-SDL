@@ -108,7 +108,7 @@ def _heartbeat_state(data: dict[str, Any], *, instrument: bool) -> bool | None:
     state = str(data.get('state') or '').strip().lower()
     if not state:
         return None
-    if state in {'offline', 'disconnected', 'stopped', 'unavailable', 'fault', 'error'}:
+    if state in {'offline', 'disconnected', 'stopped', 'unavailable'}:
         return False
     if state in {'online', 'alive', 'ready', 'idle', 'available', 'connected',
                  'busy', 'running', 'waiting_for_operator', 'starting'}:
@@ -245,9 +245,9 @@ def _apply_heartbeat(db: Session):
         if not fresh:
             instrument.status = 'offline' if ts else 'unknown'
         elif alive is False:
-            instrument.status = state if state in {'fault', 'error', 'unavailable', 'offline'} else 'offline'
+            instrument.status = state if state in {'unavailable', 'offline'} else 'offline'
         elif alive is True:
-            instrument.status = 'online'
+            instrument.status = state if state in {'fault', 'error'} else 'online'
         else:
             instrument.status = 'unknown'
 
