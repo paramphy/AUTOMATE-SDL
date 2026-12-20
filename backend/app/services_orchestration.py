@@ -7,7 +7,7 @@ import yaml
 from sqlalchemy.orm import Session
 from app.core.config import (APP_CONFIG, SHARED_ROOT, HEARTBEAT_STALE_SECONDS, MONITOR_INTERVAL_SECONDS, INSTRUCTION_DIRECTORY, STATUS_DIRECTORY, HEARTBEAT_DIRECTORY, EXPERIMENTS_DIRECTORY)
 from app.database.session import SessionLocal
-from app.models import Experiment, Task, TaskEvent, Machine, Instrument
+from app.models import Campaign, Experiment, Task, TaskEvent, Machine, Instrument
 
 
 def utcnow(): return datetime.now(timezone.utc)
@@ -296,9 +296,8 @@ def _create_next_task(db: Session, exp: Experiment):
     existing=db.query(Task).filter(Task.experiment_id==exp.id).order_by(Task.id).all()
     if existing:
         last=existing[-1]
-        if last.status not in ('completed',): return
-        next_index=exp.current_step_index
-    else: next_index=exp.current_step_index
+        if last.status not in ('completed', 'retry_superseded'): return
+    next_index=exp.current_step_index
     if next_index>=len(steps):
         exp.status='completed'; return
     step=steps[next_index]
@@ -365,17 +364,49 @@ def orchestration_tick():
         _apply_heartbeat(db)
         tasks=db.query(Task).all()
         for task in tasks: _sync_task_status(db,task)
-        for exp in db.query(Experiment).all():
-            if exp.status=='running':
-                # If a task exists for the most recently issued step, wait for it to complete.
-                exp_tasks=db.query(Task).filter(Task.experiment_id==exp.id).order_by(Task.id).all()
-                if exp_tasks and exp_tasks[-1].status in ('failed', 'blocked', 'cancelled'):
-                    exp.status='needs_attention'
+        campaigns = db.query(Campaign).filter(Campaign.status == 'running').all()
+        campaign_experiment_ids = set()
+        for campaign in campaigns:
+            ordered = db.query(Experiment).filter(Experiment.campaign_id == campaign.id).order_by(Experiment.campaign_order).all()
+            campaign_experiment_ids.update(item.id for item in ordered)
+            current = next((item for item in ordered if item.experiment_id == campaign.current_experiment_id), None)
+            if current is None:
+                current = next((item for item in ordered if item.status not in ('completed', 'skipped')), None)
+                if current is None:
+                    campaign.status = 'completed'
+                    campaign.current_experiment_id = None
+                    continue
+                campaign.current_experiment_id = current.experiment_id
+                if current.status in ('queued', 'ready', 'planned'):
+                    current.status = 'running'
+            if current.status == 'running':
+                exp_tasks = db.query(Task).filter(Task.experiment_id == current.id).order_by(Task.id).all()
+                latest = exp_tasks[-1] if exp_tasks else None
+                if latest and latest.status in ('failed', 'blocked', 'cancelled'):
+                    current.status = 'needs_attention'
+                    campaign.status = 'needs_attention'
                 else:
-                    _create_next_task(db,exp)
-            elif exp.status in ('paused','aborted'):
-                # Status monitoring continues, but no task issuance occurs.
-                pass
+                    _create_next_task(db, current)
+                    if current.status == 'completed':
+                        next_exp = next((item for item in ordered if item.campaign_order > current.campaign_order and item.status not in ('completed', 'skipped')), None)
+                        if next_exp is None:
+                            campaign.status = 'completed'
+                            campaign.current_experiment_id = None
+                        else:
+                            campaign.current_experiment_id = next_exp.experiment_id
+                            next_exp.status = 'running'
+            elif current.status == 'needs_attention':
+                campaign.status = 'needs_attention'
+        for exp in db.query(Experiment).all():
+            if exp.campaign_id is not None or exp.id in campaign_experiment_ids:
+                continue
+            if exp.status == 'running':
+                exp_tasks = db.query(Task).filter(Task.experiment_id == exp.id).order_by(Task.id).all()
+                latest = exp_tasks[-1] if exp_tasks else None
+                if latest and latest.status in ('failed', 'blocked', 'cancelled'):
+                    exp.status = 'needs_attention'
+                else:
+                    _create_next_task(db, exp)
         db.commit()
     except Exception:
         db.rollback(); raise
