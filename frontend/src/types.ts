@@ -8,7 +8,7 @@ export type CampaignExperiment = {experiment_id:string;source_experiment_id?:str
 export type CampaignFailure = {experiment_id:string;source_experiment_id?:string|null;task_id:string;step_id?:string|null;task_name:string;error?:string|null;status:string}
 export type Campaign = {
   id:number;campaign_id:string;name:string;description?:string|null;status:string;
-  current_experiment_id?:string|null;current_experiment?:CampaignExperiment|null;
+  current_experiment_id?:string|null;current_experiment?:CampaignExperiment|null;current_experiment_detail?:Experiment|null;
   failure_policy:string;stop_reason?:string|null;created_at?:string|null;
   counts:{total:number;completed:number;running:number;failed:number;skipped:number;remaining:number};
   experiments:CampaignExperiment[];current_failure?:CampaignFailure|null;
