@@ -312,6 +312,8 @@ def _create_next_task(db: Session, exp: Experiment):
     destination=f"data/{exp.experiment_id}/{exp.experiment_id}_{experiment_type}"
     task_id=f"task-{exp.experiment_id}-{next_index+1:03d}-{uuid.uuid4().hex[:8]}"
     instrument_id = step.get('instrument_id')
+    if not instrument_id and _normal(str(step.get('step_id', ''))) == 'thorlabs_camera':
+        instrument_id = 'THORCAM'
     if not instrument_id:
         configured = _station_dirs().get(step['machine_id'], {}).get('instruments', [])
         if isinstance(configured, dict):
