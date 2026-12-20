@@ -21,6 +21,9 @@ from typing import Any
 # ---------------------------- Station configuration -------------------------
 MACHINE_ID = "CHANGE-ME-PC"
 INSTRUMENT_ID = "CHANGE-ME-INSTRUMENT"
+# Set True for exactly one station process per physical machine. Other
+# instruments on the same PC should publish only their instrument heartbeat.
+PUBLISH_MACHINE_HEARTBEAT = True
 SHARED_FOLDER = Path(r"\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration")
 POLL_INTERVAL_S = 2.0
 HEARTBEAT_INTERVAL_S = 10.0
@@ -67,7 +70,16 @@ def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
             json.dump(payload, stream, indent=2, default=str)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        # SMB shares can briefly deny replacement while another client has
+        # the destination open. Retry transient PermissionError responses.
+        for attempt in range(5):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.2 * (attempt + 1))
     finally:
         # Remove a leftover temporary file if writing/replacing failed.
         try:
@@ -203,9 +215,10 @@ def publish_status(task_id: str, status: str, **extra: Any) -> None:
 
 
 def publish_heartbeats(machine_state: str, instrument_state: str, message: str = "") -> None:
-    atomic_write_json(SHARED_FOLDER / "heartbeat" / "machines" / f"{MACHINE_ID}.json", {
-        "machine_id": MACHINE_ID, "hostname": socket.gethostname(), "state": machine_state,
-        "updated_at": utc_now(), "message": message})
+    if PUBLISH_MACHINE_HEARTBEAT:
+        atomic_write_json(SHARED_FOLDER / "heartbeat" / "machines" / f"{MACHINE_ID}.json", {
+            "machine_id": MACHINE_ID, "hostname": socket.gethostname(), "state": machine_state,
+            "updated_at": utc_now(), "message": message})
     atomic_write_json(SHARED_FOLDER / "heartbeat" / "instruments" / f"{INSTRUMENT_ID}.json", {
         "machine_id": MACHINE_ID, "instrument_id": INSTRUMENT_ID,
         "state": instrument_state, "updated_at": utc_now(), "message": message})
