@@ -295,10 +295,11 @@ def _create_next_task(db: Session, exp: Experiment):
     if exp.status!='running': return
     doc, steps=parse_experiment_yaml(exp.source_yaml or '')
     existing=db.query(Task).filter(Task.experiment_id==exp.id).order_by(Task.id).all()
-    if existing:
-        last=existing[-1]
-        if last.status not in ('completed', 'retry_superseded'): return
-    next_index=exp.current_step_index
+    if exp.retry_step_index is not None:
+        next_index=exp.retry_step_index
+    else:
+        if existing and existing[-1].status != 'completed': return
+        next_index=exp.current_step_index
     if next_index>=len(steps):
         exp.status='completed'; return
     step=steps[next_index]
@@ -385,7 +386,7 @@ def orchestration_tick():
             if current.status == 'running':
                 exp_tasks = db.query(Task).filter(Task.experiment_id == current.id).order_by(Task.id).all()
                 latest = exp_tasks[-1] if exp_tasks else None
-                if latest and latest.status in ('failed', 'blocked', 'cancelled'):
+                if latest and latest.status in ('failed', 'blocked', 'cancelled') and current.retry_step_index is None:
                     current.status = 'needs_attention'
                     campaign.status = 'needs_attention'
                 else:
@@ -406,7 +407,7 @@ def orchestration_tick():
             if exp.status == 'running':
                 exp_tasks = db.query(Task).filter(Task.experiment_id == exp.id).order_by(Task.id).all()
                 latest = exp_tasks[-1] if exp_tasks else None
-                if latest and latest.status in ('failed', 'blocked', 'cancelled'):
+                if latest and latest.status in ('failed', 'blocked', 'cancelled') and exp.retry_step_index is None:
                     exp.status = 'needs_attention'
                 else:
                     _create_next_task(db, exp)
