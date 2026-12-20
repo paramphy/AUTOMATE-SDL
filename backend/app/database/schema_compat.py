@@ -11,7 +11,7 @@ COLUMNS = {
     "experiments": {
         "source_yaml": "TEXT", "source_path": "TEXT", "source_experiment_id": "VARCHAR(100)",
         "campaign_order": "INTEGER", "control_command": "VARCHAR(30) NOT NULL DEFAULT 'run'",
-        "current_step_index": "INTEGER NOT NULL DEFAULT 0",
+        "current_step_index": "INTEGER NOT NULL DEFAULT 0", "retry_step_index": "INTEGER",
     },
     "instruments": {"is_alive": "BOOLEAN", "last_heartbeat": "DATETIME"},
     "tasks": {
