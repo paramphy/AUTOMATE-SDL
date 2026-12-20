@@ -92,47 +92,164 @@ def _parse_dt(value):
     except (ValueError, TypeError): return None
 
 def _alive_value(value):
+    """Interpret legacy boolean heartbeat fields."""
     if isinstance(value, str):
-        return value.strip().lower() in {'alive','true','online','yes','1'}
+        return value.strip().lower() in {'alive', 'true', 'online', 'yes', '1'}
     return value is True or value == 1
 
+
+def _heartbeat_state(data: dict[str, Any], *, instrument: bool) -> bool | None:
+    """Read both legacy alive flags and the state values published by stations."""
+    if 'alive' in data:
+        return _alive_value(data['alive'])
+    if 'is_alive' in data:
+        return _alive_value(data['is_alive'])
+
+    state = str(data.get('state') or '').strip().lower()
+    if not state:
+        return None
+    if state in {'offline', 'disconnected', 'stopped', 'unavailable', 'fault', 'error'}:
+        return False
+    if state in {'online', 'alive', 'ready', 'idle', 'available', 'connected',
+                 'busy', 'running', 'waiting_for_operator', 'starting'}:
+        return True
+    return None
+
+
+def _sync_station_registry(db: Session) -> None:
+    """Synchronise configured stations/instruments into SQLite without deleting records.
+
+    orchestration_config.yaml is the registration source of truth. Heartbeat files
+    only report liveness; they do not implicitly register arbitrary unknown IDs.
+    """
+    stations = _station_dirs()
+    for machine_id, station in stations.items():
+        if not isinstance(station, dict):
+            continue
+        machine_id = str(machine_id).strip()
+        if not machine_id:
+            continue
+
+        machine = db.query(Machine).filter_by(machine_id=machine_id).first()
+        machine_name = str(station.get('name') or machine_id.replace('-', ' ').title())
+        if machine is None:
+            machine = Machine(
+                machine_id=machine_id,
+                name=machine_name,
+                description='SDL instrument station',
+                location='Laboratory',
+                status='unknown',
+                is_online=None,
+            )
+            db.add(machine)
+            db.flush()
+        else:
+            machine.name = machine_name
+
+        configured_instruments = station.get('instruments') or []
+        if isinstance(configured_instruments, dict):
+            instrument_items = list(configured_instruments.items())
+        else:
+            instrument_items = [(item, {}) for item in configured_instruments]
+
+        for item in instrument_items:
+            if isinstance(item, tuple) and len(item) == 2:
+                instrument_id, details = item
+            else:
+                instrument_id, details = item, {}
+            if not isinstance(instrument_id, str):
+                continue
+            instrument_id = instrument_id.strip()
+            if not instrument_id:
+                continue
+            details = details if isinstance(details, dict) else {}
+            instrument = db.query(Instrument).filter_by(instrument_id=instrument_id).first()
+            instrument_name = str(
+                details.get('name') or instrument_id.replace('_', ' ').replace('-', ' ').title()
+            )
+            if instrument is None:
+                instrument = Instrument(
+                    instrument_id=instrument_id,
+                    name=instrument_name,
+                    instrument_type=details.get('instrument_type') or details.get('type'),
+                    status='unknown',
+                    machine_id=machine.id,
+                )
+                db.add(instrument)
+            else:
+                instrument.name = instrument_name
+                if details.get('instrument_type') or details.get('type'):
+                    instrument.instrument_type = details.get('instrument_type') or details.get('type')
+                instrument.machine_id = machine.id
+
+
 def _apply_heartbeat(db: Session):
-    cfg=load_config(); hbroot=SHARED_ROOT / HEARTBEAT_DIRECTORY
-    stale=int(HEARTBEAT_STALE_SECONDS); now=utcnow()
-    combined = _read_json(hbroot/'heartbeat.json') or _read_json(hbroot/'status.json') or {}
+    hbroot = SHARED_ROOT / HEARTBEAT_DIRECTORY
+    stale = int(HEARTBEAT_STALE_SECONDS)
+    now = utcnow()
+    combined = _read_json(hbroot / 'heartbeat.json') or _read_json(hbroot / 'status.json') or {}
     machine_map = combined.get('machines', {}) if isinstance(combined, dict) else {}
     instrument_map = combined.get('instruments', {}) if isinstance(combined, dict) else {}
+
     for machine in db.query(Machine).all():
-        data=_read_json(hbroot/'machines'/f'{machine.machine_id}.json') or _read_json(hbroot/f'{machine.machine_id}.json') or machine_map.get(machine.machine_id)
-        if not data:
-            previous=_parse_dt(machine.last_heartbeat)
+        data = (
+            _read_json(hbroot / 'machines' / f'{machine.machine_id}.json')
+            or _read_json(hbroot / f'{machine.machine_id}.json')
+            or machine_map.get(machine.machine_id)
+        )
+        if not isinstance(data, dict):
+            previous = _parse_dt(machine.last_heartbeat)
             if previous:
-                machine.is_online=now-previous <= timedelta(seconds=stale)
-                machine.status='online' if machine.is_online else 'offline'
+                machine.is_online = now - previous <= timedelta(seconds=stale)
+                machine.status = 'online' if machine.is_online else 'offline'
             continue
-        ts=_parse_dt(data.get('timestamp') or data.get('last_seen') or data.get('updated_at'))
-        alive=_alive_value(data.get('alive', data.get('is_alive', False)))
-        machine.last_heartbeat=ts
-        machine.is_online=bool(alive and ts and now-ts <= timedelta(seconds=stale))
-        machine.status='online' if machine.is_online else 'offline'
+
+        ts = _parse_dt(data.get('timestamp') or data.get('last_seen') or data.get('updated_at'))
+        alive = _heartbeat_state(data, instrument=False)
+        fresh = bool(ts and timedelta(0) <= now - ts <= timedelta(seconds=stale))
+        machine.last_heartbeat = ts
+        machine.is_online = bool(alive is True and fresh)
+        machine.status = 'online' if machine.is_online else ('offline' if alive is not None or ts else 'unknown')
+        if data.get('hostname'):
+            machine.hostname = str(data['hostname'])
+
     for instrument in db.query(Instrument).all():
-        if not instrument.instrument_id: continue
-        data=_read_json(hbroot/'instruments'/f'{instrument.instrument_id}.json') or _read_json(hbroot/f'{instrument.instrument_id}.json') or instrument_map.get(instrument.instrument_id)
-        if not data and instrument.machine:
-            station_data=_read_json(hbroot/'machines'/f'{instrument.machine.machine_id}.json') or _read_json(hbroot/f'{instrument.machine.machine_id}.json')
-            if station_data and isinstance(station_data.get('instruments'), dict):
-                data=station_data['instruments'].get(instrument.instrument_id)
-        if not data:
-            previous=_parse_dt(instrument.last_heartbeat)
-            if previous:
-                instrument.is_alive=now-previous <= timedelta(seconds=stale)
-                instrument.status='online' if instrument.is_alive else 'offline'
+        if not instrument.instrument_id:
             continue
-        ts=_parse_dt(data.get('timestamp') or data.get('last_seen') or data.get('updated_at'))
-        alive=_alive_value(data.get('alive', data.get('is_alive', False)))
-        instrument.last_heartbeat=ts
-        instrument.is_alive=bool(alive and ts and now-ts <= timedelta(seconds=stale))
-        instrument.status='online' if instrument.is_alive else 'offline'
+        data = (
+            _read_json(hbroot / 'instruments' / f'{instrument.instrument_id}.json')
+            or _read_json(hbroot / f'{instrument.instrument_id}.json')
+            or instrument_map.get(instrument.instrument_id)
+        )
+        if not isinstance(data, dict) and instrument.machine:
+            station_data = (
+                _read_json(hbroot / 'machines' / f'{instrument.machine.machine_id}.json')
+                or _read_json(hbroot / f'{instrument.machine.machine_id}.json')
+            )
+            if station_data and isinstance(station_data.get('instruments'), dict):
+                data = station_data['instruments'].get(instrument.instrument_id)
+
+        if not isinstance(data, dict):
+            previous = _parse_dt(instrument.last_heartbeat)
+            if previous:
+                instrument.is_alive = now - previous <= timedelta(seconds=stale)
+                instrument.status = 'online' if instrument.is_alive else 'offline'
+            continue
+
+        ts = _parse_dt(data.get('timestamp') or data.get('last_seen') or data.get('updated_at'))
+        alive = _heartbeat_state(data, instrument=True)
+        fresh = bool(ts and timedelta(0) <= now - ts <= timedelta(seconds=stale))
+        instrument.last_heartbeat = ts
+        instrument.is_alive = bool(alive is True and fresh)
+        state = str(data.get('state') or '').strip().lower()
+        if not fresh:
+            instrument.status = 'offline' if ts else 'unknown'
+        elif alive is False:
+            instrument.status = state if state in {'fault', 'error', 'unavailable', 'offline'} else 'offline'
+        elif alive is True:
+            instrument.status = 'online'
+        else:
+            instrument.status = 'unknown'
 
 def _sync_task_status(db: Session, task: Task):
     path=_status_file(task); data=_read_json(path)
@@ -189,6 +306,7 @@ def orchestration_tick():
     _refresh_demo_heartbeats()
     db=SessionLocal()
     try:
+        _sync_station_registry(db)
         _apply_heartbeat(db)
         tasks=db.query(Task).all()
         for task in tasks: _sync_task_status(db,task)
