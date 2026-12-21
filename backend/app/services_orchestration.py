@@ -143,6 +143,21 @@ def _heartbeat_state(data: dict[str, Any], *, instrument: bool) -> bool | None:
     return None
 
 
+def _instrument_status(alive: bool | None, state: str, fresh: bool, has_timestamp: bool) -> str:
+    """Keep station liveness distinct from the physical instrument's readiness."""
+    if not fresh:
+        return 'offline' if has_timestamp else 'unknown'
+    if state == 'unavailable':
+        return 'unavailable'
+    if state in {'fault', 'error'}:
+        return 'error'
+    if alive is False:
+        return 'offline'
+    if alive is True:
+        return 'online'
+    return 'unknown'
+
+
 def _sync_station_registry(db: Session) -> None:
     """Synchronise configured stations/instruments into SQLite without deleting records.
 
@@ -274,18 +289,7 @@ def _apply_heartbeat(db: Session):
         # A fresh station heartbeat and an available instrument are separate
         # facts. Preserve the station-reported health state instead of turning
         # a live agent with an unavailable camera into an "offline" instrument.
-        if not fresh:
-            instrument.status = 'offline' if ts else 'unknown'
-        elif state == 'unavailable':
-            instrument.status = 'unavailable'
-        elif state in {'fault', 'error'}:
-            instrument.status = 'error'
-        elif alive is False:
-            instrument.status = 'offline'
-        elif alive is True:
-            instrument.status = 'online'
-        else:
-            instrument.status = 'unknown'
+        instrument.status = _instrument_status(alive, state, fresh, ts is not None)
 
 def _sync_task_status(db: Session, task: Task):
     path=_status_file(task); data=_read_json(path)
