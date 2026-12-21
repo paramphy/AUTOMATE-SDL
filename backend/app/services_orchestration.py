@@ -57,16 +57,22 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
         else:
             params.update({'materials':materials})
             if doc.get('measurement_coordinates') is not None: params['measurement_coordinates']=doc.get('measurement_coordinates')
+        # Keep the instrument/technique type separate from a measurement mode
+        # or user-facing experiment name. This controls the shared data folder suffix.
+        experiment_type = str(
+            item.get('experiment_type') or
+            ('rgb' if key in ('thorcam', 'thorlabs_camera') else technique.lower())
+        )
         experiment_name = (
-            item.get('experiment_name') or item.get('experiment_type') or
-            item.get('name') or item.get('measurement_mode') or
-            doc.get('experiment_name') or ('rgb' if key in ('thorcam', 'thorlabs_camera') else technique.lower())
+            item.get('experiment_name') or item.get('name') or
+            doc.get('experiment_name') or experiment_type
         )
         steps.append({
             'step_id':key.upper(),
             'name':f"{technique.replace('_',' ').title()} characterization",
             'machine_id':machine,
             'instrument_id':item.get('instrument_id'),
+            'experiment_type':experiment_type,
             'experiment_name':str(experiment_name),
             'sample_id':item.get('sample_id') or doc.get('sample_id'),
             'operator_instructions':item.get('operator_instructions') or doc.get('operator_instructions'),
@@ -307,7 +313,7 @@ def _create_next_task(db: Session, exp: Experiment):
     if not machine:
         machine=Machine(machine_id=step['machine_id'],name=step['machine_id'].replace('-',' ').title(),status='unknown')
         db.add(machine); db.flush()
-    experiment_type = str(step.get('experiment_name') or step.get('experiment_type') or ('rgb' if str(step.get('operation') or '').lower() == 'camera.capture' else step['step_id'].lower()))
+    experiment_type = str(step.get('experiment_type') or ('rgb' if str(step.get('operation') or '').lower() == 'camera.capture' else step['step_id'].lower()))
     experiment_name = str(step.get('experiment_name') or experiment_type)
     destination=f"data/{exp.experiment_id}/{exp.experiment_id}_{experiment_type}"
     task_id=f"task-{exp.experiment_id}-{next_index+1:03d}-{uuid.uuid4().hex[:8]}"
