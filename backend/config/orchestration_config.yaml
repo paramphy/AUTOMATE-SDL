@@ -52,6 +52,11 @@ stations:
     name: Demo Machine
     instruments: [DEMO-INSTRUMENT]
 
+  SIMULATION-PC:
+    name: Simulation Machine
+    instruments: [THERMODYNAMIC_DATABASE_GENERATOR]
+
+
 # Map experiment YAML technique names to station IDs.
 # Add or change entries as instruments/stations are added.
 routes:
@@ -66,6 +71,7 @@ routes:
   thorcam: SULFURIZATION-PC
   demo_measurement: DEMO-PC
   demo_analysis: DEMO-PC
+  thermodynamic_database_generation: SIMULATION-PC
 
 # Map experiment techniques to exact operation names registered by station agents.
 operations:
@@ -74,3 +80,4 @@ operations:
   thorcam: camera.capture
   demo_measurement: demo_measurement
   demo_analysis: demo_analysis
+  thermodynamic_database_generation: generate_database
