@@ -148,3 +148,8 @@
  .selected-campaign{padding:14px}
  .current-experiment .pill{margin-left:0}
 }
+
+/* Instrument heartbeat diagnostics */
+.instrument-health-detail{white-space:normal;max-width:360px;min-width:180px;overflow-wrap:anywhere;font-size:10px;color:#77869a;line-height:1.45}
+.pill.unavailable{background:#fff5e5;color:#9b6c18}
+.pill.unknown{background:#eff2f5;color:#7f8b9a}
