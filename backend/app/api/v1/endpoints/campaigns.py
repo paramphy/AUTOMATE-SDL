@@ -31,9 +31,12 @@ def _experiment_payload(exp: Experiment, db: Session):
         "campaign_order": exp.campaign_order, "control_command": exp.control_command,
         "current_step_index": exp.current_step_index, "planned_steps": planned,
         "tasks": [{
-            "id": t.id, "task_id": t.task_id, "step_id": t.step_id, "name": t.name,
+            "id": t.id, "task_id": t.task_id, "experiment_id": exp.experiment_id,
+            "step_id": t.step_id, "name": t.name,
             "operation": t.operation or t.task_type, "status": t.status,
             "machine_id": t.machine.machine_id if t.machine else None,
+            "machine_name": t.machine.name if t.machine else None,
+            "destination": t.destination,
             "error": t.error, "output_files": t.output_files,
             "created_at": t.created_at.isoformat() if t.created_at else None,
             "started_at": t.started_at.isoformat() if t.started_at else None,
