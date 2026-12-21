@@ -10,7 +10,7 @@ const nav=[['/','Dashboard',LayoutDashboard],['/campaigns','Campaigns',FlaskConi
 const normalized=(value?:string|null)=>String(value||'unknown').trim().toLowerCase().replace(/[- ]/g,'_')
 const niceStatus=(value?:string|null)=>normalized(value).replace(/_/g,' ')
 const heartbeat=(value?:string|null)=>{if(!value)return'No heartbeat received';const date=new Date(value);return Number.isNaN(date.getTime())?'Invalid timestamp':date.toLocaleString()}
-const instrumentState=(item:Instrument)=>{const raw=normalized(item.status);if(['error','fault','failed','needs_attention'].includes(raw))return'error';if(item.is_alive===true)return'online';if(item.is_alive===false)return'offline';if(['online','ready','idle','available','connected','busy','running'].includes(raw))return'online';return'offline'}
+const instrumentState=(item:Instrument)=>{const raw=normalized(item.status);if(['error','fault','failed','needs_attention'].includes(raw))return'error';if(raw==='unavailable')return'unavailable';if(raw==='unknown')return'unknown';if(item.is_alive===true)return'online';if(item.is_alive===false)return'offline';if(['online','ready','idle','available','connected','busy','running'].includes(raw))return'online';return'offline'}
 
 function Pill({value}:{value:string}){return <span className={'pill '+normalized(value)}>{value}</span>}
 function Empty({children}:{children:ReactNode}){return <div className="empty">{children}</div>}
@@ -120,7 +120,7 @@ function CampaignControls({campaign,busy,onAction}:{campaign:Campaign;busy:boole
  </div>
 }
 
-function CampaignSummaryCard({campaign,busy,onAction,onSelect,showExperimentDetails=true}:{campaign:Campaign;busy:boolean;onAction:(id:string,action:string)=>void;onSelect:(id:string)=>void;showExperimentDetails?:boolean}){
+function CampaignSummaryCard({campaign,busy,onAction,onSelect,showExperimentDetails=true,showWorkflow=true}:{campaign:Campaign;busy:boolean;onAction:(id:string,action:string)=>void;onSelect:(id:string)=>void;showExperimentDetails?:boolean;showWorkflow?:boolean}){
  const counts=campaign.counts
  const progress=counts.total?Math.round(counts.completed/counts.total*100):0
  const failed=campaign.current_failure
@@ -137,7 +137,12 @@ function CampaignSummaryCard({campaign,busy,onAction,onSelect,showExperimentDeta
   <div className="campaign-progress-meta"><span>{showExperimentDetails?`${counts.completed} of ${counts.total} experiments completed`:'Campaign progress'}</span><b>{progress}%</b></div>
   <div className="campaign-progress"><span style={{width:progress+'%'}}/></div>
   {showExperimentDetails&&current&&<div className="current-experiment"><small>Current experiment</small><b>{current.source_experiment_id||current.experiment_id}</b><Pill value={niceStatus(current.status)}/></div>}
-  {showExperimentDetails&&campaign.current_experiment_detail&&<div className="campaign-current-workflow">
+  {showWorkflow&&campaign.current_experiment_detail&&<div className="campaign-current-workflow">
+   {!showExperimentDetails&&current&&<div className="current-experiment">
+    <small>Current experiment workflow</small>
+    <b>{current.source_experiment_id||current.experiment_id}</b>
+    <Pill value={niceStatus(current.status)}/>
+   </div>}
    <WorkflowDiagram tasks={campaign.current_experiment_detail.tasks||[]} plannedSteps={campaign.current_experiment_detail.planned_steps||[]}/>
   </div>}
   {showExperimentDetails&&(campaign.upcoming_experiments||[]).length>0&&<div className="upcoming-list">
@@ -324,11 +329,11 @@ export default function App(){
        </div>
        {failedCampaigns.length>0&&<div className="dashboard-section-heading"><div><h2>Requires attention</h2><p>Campaigns pause when a workflow needs an operator decision.</p></div></div>}
        <div className="dashboard-experiment-stack">
-        {failedCampaigns.map(c=><CampaignSummaryCard key={c.campaign_id} campaign={c} busy={busyAction.startsWith(c.campaign_id)} onAction={runCampaignAction} onSelect={selectCampaign} showExperimentDetails={false}/>)}
+        {failedCampaigns.map(c=><CampaignSummaryCard key={c.campaign_id} campaign={c} busy={busyAction.startsWith(c.campaign_id)} onAction={runCampaignAction} onSelect={selectCampaign} showExperimentDetails={false} showWorkflow={true}/>)}
        </div>
        <div className="dashboard-section-heading"><div><h2>Ongoing campaigns</h2><p>Live progress through each campaign's ordered workflow.</p></div><Link to="/campaigns">All campaigns →</Link></div>
        <div className="dashboard-experiment-stack">
-        {activeCampaigns.filter(c=>normalized(c.status)!=='needs_attention').map(c=><CampaignSummaryCard key={c.campaign_id} campaign={c} busy={busyAction.startsWith(c.campaign_id)} onAction={runCampaignAction} onSelect={selectCampaign} showExperimentDetails={false}/>)}
+        {activeCampaigns.filter(c=>normalized(c.status)!=='needs_attention').map(c=><CampaignSummaryCard key={c.campaign_id} campaign={c} busy={busyAction.startsWith(c.campaign_id)} onAction={runCampaignAction} onSelect={selectCampaign} showExperimentDetails={false} showWorkflow={true}/>)}
         {activeCampaigns.length===0&&<section className="panel ongoing-placeholder"><FlaskConical size={25}/><b>No ongoing campaigns</b><span>Import a Campaign Manager campaign and start its workflow.</span><Link to="/campaigns">Open Campaigns →</Link></section>}
        </div>
        <div className="dashboard-section-heading"><div><h2>Instrument health</h2><p>Current station and instrument heartbeat reports.</p></div><Link to="/instruments">View instruments →</Link></div>
@@ -392,7 +397,7 @@ export default function App(){
        </section>}
        <div className="dashboard-section-heading"><div><h2>Imported campaigns</h2><p>Select a campaign to inspect its queue and controls.</p></div></div>
        <div className="dashboard-experiment-stack">
-        {campaigns.map(c=><CampaignSummaryCard key={c.campaign_id} campaign={c} busy={busyAction.startsWith(c.campaign_id)} onAction={runCampaignAction} onSelect={selectCampaign}/>)}
+        {campaigns.map(c=><CampaignSummaryCard key={c.campaign_id} campaign={c} busy={busyAction.startsWith(c.campaign_id)} onAction={runCampaignAction} onSelect={selectCampaign} showWorkflow={false}/>)}
         {!campaigns.length&&<section className="panel"><Empty>No campaigns imported yet.</Empty></section>}
        </div>
       </>}/>
@@ -416,7 +421,7 @@ export default function App(){
       </>}/>
       <Route path="/instruments" element={<>
        <PageHeading title="Instruments" description="Instrument heartbeat is independent of the host PC." aside={<Pill value={instruments.length+' instruments'}/>}/>
-       <section className="panel"><table><thead><tr><th>Instrument</th><th>Type</th><th>Machine</th><th>Status</th><th>Last heartbeat</th></tr></thead><tbody>{instruments.map(i=><tr key={i.id}><td><b>{i.name}</b><small>{i.instrument_id}</small></td><td>{i.instrument_type||i.type||'—'}</td><td>{i.machine?.name||i.machine_name||'—'}</td><td><Pill value={niceStatus(instrumentState(i))}/></td><td>{heartbeat(i.last_heartbeat)}</td></tr>)}</tbody></table></section>
+       <section className="panel"><table><thead><tr><th>Instrument</th><th>Type</th><th>Machine</th><th>Status</th><th>Health detail</th><th>Last heartbeat</th></tr></thead><tbody>{instruments.map(i=><tr key={i.id}><td><b>{i.name}</b><small>{i.instrument_id}</small></td><td>{i.instrument_type||i.type||'—'}</td><td>{i.machine?.name||i.machine_name||'—'}</td><td><Pill value={niceStatus(instrumentState(i))}/></td><td className="instrument-health-detail">{i.heartbeat_message||'—'}</td><td>{heartbeat(i.last_heartbeat)}</td></tr>)}</tbody></table></section>
       </>}/>
       <Route path="/tasks" element={<>
        <PageHeading title="Tasks & queue" description="Individual instrument operations and their station-reported status." aside={<Pill value={tasks.length+' tasks'}/>}/>

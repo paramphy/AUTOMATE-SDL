@@ -12,6 +12,7 @@ class Instrument(Base):
     status = Column(String(30), nullable=False, default="unknown")
     is_alive = Column(Boolean, nullable=True, default=None)
     last_heartbeat = Column(DateTime(timezone=True), nullable=True)
+    heartbeat_message = Column(Text, nullable=True)
     machine_id = Column(Integer, ForeignKey("machines.id", ondelete="CASCADE"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     machine = relationship("Machine", back_populates="instruments")

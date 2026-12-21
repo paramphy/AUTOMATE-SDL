@@ -1,0 +1,18 @@
+2026-12-21 08:31:25,856 | INFO | root | ====================================================================
+2026-12-21 08:31:25,857 | INFO | root | Thermodynamic Database Generator Station starting
+2026-12-21 08:31:25,857 | INFO | root | Machine: SIMULATION-PC
+2026-12-21 08:31:25,857 | INFO | root | Instrument: THERMODYNAMIC_DATABASE_GENERATOR
+2026-12-21 08:31:25,857 | INFO | root | Shared folder: C:\Users\parch602\AppData\Roaming\Microsoft\Windows\Network Shortcuts\SDL-Shared-folder\Orchestration
+2026-12-21 08:31:25,857 | INFO | root | Instruction inbox: C:\Users\parch602\AppData\Roaming\Microsoft\Windows\Network Shortcuts\SDL-Shared-folder\Orchestration\instructions\SIMULATION-PC
+2026-12-21 08:31:25,857 | INFO | root | ====================================================================
+2026-12-21 08:31:25,857 | INFO | root | Thermodynamic Database Generator initialising (version=0.1.0, commit=unknown)
+2026-12-21 08:32:14,541 | INFO | root | Station stopped by keyboard interrupt
+2026-12-21 08:32:14,553 | INFO | root | Thermodynamic Database Generator shutdown complete.
+2026-12-21 08:32:17,461 | INFO | root | ====================================================================
+2026-12-21 08:32:17,461 | INFO | root | Thermodynamic Database Generator Station starting
+2026-12-21 08:32:17,461 | INFO | root | Machine: SIMULATION-PC
+2026-12-21 08:32:17,461 | INFO | root | Instrument: THERMODYNAMIC_DATABASE_GENERATOR
+2026-12-21 08:32:17,461 | INFO | root | Shared folder: \\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration
+2026-12-21 08:32:17,461 | INFO | root | Instruction inbox: \\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration\instructions\SIMULATION-PC
+2026-12-21 08:32:17,461 | INFO | root | ====================================================================
+2026-12-21 08:32:17,461 | INFO | root | Thermodynamic Database Generator initialising (version=0.1.0, commit=unknown)
