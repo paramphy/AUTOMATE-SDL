@@ -105,6 +105,7 @@ def serialize_campaign(campaign: Campaign, db: Session):
         "stop_reason": campaign.stop_reason,
         "created_at": campaign.created_at.isoformat() if campaign.created_at else None,
         "counts": counts,
+        "upcoming_experiments": upcoming,
     }
 
 class CampaignImport(BaseModel):
