@@ -200,6 +200,47 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
     db.refresh(campaign)
     return serialize_campaign(campaign, db)
 
+@router.get("/folders")
+def list_campaign_folders(db: Session = Depends(get_db)):
+    """List importable campaign folders from the configured shared-storage root."""
+    import re
+
+    root = _campaign_root()
+    try:
+        root = root.resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise HTTPException(503, "Configured campaigns_root is not accessible.")
+    if not root.is_dir():
+        raise HTTPException(503, "Configured campaigns_root is not a directory.")
+
+    imported_ids = {
+        campaign_id
+        for (campaign_id,) in db.query(Campaign.campaign_id).all()
+    }
+    folders = []
+    try:
+        entries = sorted(root.iterdir(), key=lambda path: path.name.casefold())
+    except OSError:
+        raise HTTPException(503, "Could not read campaign folders from configured campaigns_root.")
+
+    for folder in entries:
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{2,79}", folder.name):
+            continue
+        master_path = folder / "campaign_master.yaml"
+        if not master_path.is_file():
+            master_path = folder / "experiment_setup.yaml"
+        manifest_path = folder / "experiments" / "generation_manifest.yaml"
+        if not master_path.is_file() or not manifest_path.is_file():
+            continue
+        folders.append({
+            "campaign_id": folder.name,
+            "is_imported": folder.name in imported_ids,
+        })
+    return folders
+
+
 @router.get("/{campaign_id}")
 def get_campaign(campaign_id: str, db: Session = Depends(get_db)):
     campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
