@@ -268,13 +268,22 @@ def _apply_heartbeat(db: Session):
         fresh = bool(ts and timedelta(0) <= now - ts <= timedelta(seconds=stale))
         instrument.last_heartbeat = ts
         instrument.is_alive = bool(alive is True and fresh)
+        instrument.heartbeat_message = str(data.get('message') or '').strip() or None
         state = str(data.get('state') or '').strip().lower()
+
+        # A fresh station heartbeat and an available instrument are separate
+        # facts. Preserve the station-reported health state instead of turning
+        # a live agent with an unavailable camera into an "offline" instrument.
         if not fresh:
             instrument.status = 'offline' if ts else 'unknown'
+        elif state == 'unavailable':
+            instrument.status = 'unavailable'
+        elif state in {'fault', 'error'}:
+            instrument.status = 'error'
         elif alive is False:
-            instrument.status = state if state in {'unavailable', 'offline'} else 'offline'
+            instrument.status = 'offline'
         elif alive is True:
-            instrument.status = state if state in {'fault', 'error'} else 'online'
+            instrument.status = 'online'
         else:
             instrument.status = 'unknown'
 
