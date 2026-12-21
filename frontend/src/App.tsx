@@ -3,7 +3,7 @@ import type {ReactNode} from 'react'
 import {Link,NavLink,Route,Routes,useLocation} from 'react-router-dom'
 import {Activity,AlertCircle,ArrowRight,Boxes,CheckCircle2,ChevronLeft,ChevronRight,Clock,Cpu,Database,FlaskConical,Gauge,LayoutDashboard,LoaderCircle,Menu,Pause,Play,RefreshCw,RotateCcw,Settings,SkipForward,Square,Upload} from 'lucide-react'
 import {api} from './api'
-import type {Campaign,CampaignExperimentsPage,Experiment,Health,Instrument,Machine,PlannedStep,Task} from './types'
+import type {Campaign,CampaignExperimentsPage,CampaignFolder,Experiment,Health,Instrument,Machine,PlannedStep,Task} from './types'
 
 const PAGE_SIZE=10
 const nav=[['/','Dashboard',LayoutDashboard],['/campaigns','Campaigns',FlaskConical],['/experiments','Experiments',Activity],['/machines','Machines',Cpu],['/instruments','Instruments',Boxes],['/tasks','Tasks & Queue',Gauge],['/data','Data & Files',Database],['/settings','Settings',Settings]] as const
@@ -120,7 +120,7 @@ function CampaignControls({campaign,busy,onAction}:{campaign:Campaign;busy:boole
  </div>
 }
 
-function CampaignSummaryCard({campaign,busy,onAction,onSelect}:{campaign:Campaign;busy:boolean;onAction:(id:string,action:string)=>void;onSelect:(id:string)=>void}){
+function CampaignSummaryCard({campaign,busy,onAction,onSelect,showExperimentDetails=true}:{campaign:Campaign;busy:boolean;onAction:(id:string,action:string)=>void;onSelect:(id:string)=>void;showExperimentDetails?:boolean}){
  const counts=campaign.counts
  const progress=counts.total?Math.round(counts.completed/counts.total*100):0
  const failed=campaign.current_failure
@@ -131,22 +131,22 @@ function CampaignSummaryCard({campaign,busy,onAction,onSelect}:{campaign:Campaig
    <Pill value={niceStatus(campaign.status)}/>
   </div>
   {campaign.description&&<p>{campaign.description}</p>}
-  <div className="campaign-stats">
+  {showExperimentDetails&&<div className="campaign-stats">
    <div><b>{counts.total}</b><small>Total</small></div><div><b>{counts.completed}</b><small>Completed</small></div><div><b>{counts.running}</b><small>Running</small></div><div><b>{counts.remaining}</b><small>Remaining</small></div>
-  </div>
-  <div className="campaign-progress-meta"><span>{counts.completed} of {counts.total} experiments completed</span><b>{progress}%</b></div>
+  </div>}
+  <div className="campaign-progress-meta"><span>{showExperimentDetails?`${counts.completed} of ${counts.total} experiments completed`:'Campaign progress'}</span><b>{progress}%</b></div>
   <div className="campaign-progress"><span style={{width:progress+'%'}}/></div>
-  {current&&<div className="current-experiment"><small>Current experiment</small><b>{current.source_experiment_id||current.experiment_id}</b><Pill value={niceStatus(current.status)}/></div>}
-  {campaign.current_experiment_detail&&<div className="campaign-current-workflow">
+  {showExperimentDetails&&current&&<div className="current-experiment"><small>Current experiment</small><b>{current.source_experiment_id||current.experiment_id}</b><Pill value={niceStatus(current.status)}/></div>}
+  {showExperimentDetails&&campaign.current_experiment_detail&&<div className="campaign-current-workflow">
    <WorkflowDiagram tasks={campaign.current_experiment_detail.tasks||[]} plannedSteps={campaign.current_experiment_detail.planned_steps||[]}/>
   </div>}
-  {(campaign.upcoming_experiments||[]).length>0&&<div className="upcoming-list">
+  {showExperimentDetails&&(campaign.upcoming_experiments||[]).length>0&&<div className="upcoming-list">
    <b>Up next</b>
    {(campaign.upcoming_experiments||[]).map(item=><div className="upcoming-row" key={item.experiment_id}>
     <span>{item.source_experiment_id||item.experiment_id}</span><small>#{item.campaign_order}</small>
    </div>)}
   </div>}
-  {failed&&<div className="failure-panel">
+  {showExperimentDetails&&failed&&<div className="failure-panel">
    <div className="failure-heading"><AlertCircle size={17}/><b>Experiment needs attention</b></div>
    <b>{failed.source_experiment_id||failed.experiment_id} · {failed.task_name}</b>
    <small>{failed.task_id} · {failed.status}</small>
@@ -157,7 +157,7 @@ function CampaignSummaryCard({campaign,busy,onAction,onSelect}:{campaign:Campaig
    </div>
   </div>}
   <CampaignControls campaign={campaign} busy={busy} onAction={onAction}/>
-  <div className="campaign-card-footer"><button className="text-action" onClick={()=>onSelect(campaign.campaign_id)}>View campaign experiments</button></div>
+  {showExperimentDetails&&<div className="campaign-card-footer"><button className="text-action" onClick={()=>onSelect(campaign.campaign_id)}>View campaign experiments</button></div>}
  </section>
 }
 
@@ -170,6 +170,9 @@ export default function App(){
  const [experimentOffset,setExperimentOffset]=useState(0)
  const [tasks,setTasks]=useState<Task[]>([])
  const [campaigns,setCampaigns]=useState<Campaign[]>([])
+ const [campaignFolders,setCampaignFolders]=useState<CampaignFolder[]>([])
+ const [campaignFoldersLoading,setCampaignFoldersLoading]=useState(false)
+ const [campaignFoldersError,setCampaignFoldersError]=useState('')
  const [campaignPage,setCampaignPage]=useState<CampaignExperimentsPage|null>(null)
  const [selectedCampaign,setSelectedCampaign]=useState('')
  const [campaignOffset,setCampaignOffset]=useState(0)
@@ -207,18 +210,30 @@ export default function App(){
   catch(err){setNotice(err instanceof Error?err.message:'Could not load campaign experiments.')}
  },[])
 
+ const loadCampaignFolders=useCallback(async()=>{
+  setCampaignFoldersLoading(true)
+  setCampaignFoldersError('')
+  try{
+   const folders=await api.campaignFolders()
+   setCampaignFolders(folders)
+   setCampaignIdInput(current=>current&&folders.some(folder=>folder.campaign_id===current&&!folder.is_imported)?current:(folders.find(folder=>!folder.is_imported)?.campaign_id||''))
+  }catch(err){
+   setCampaignFoldersError(err instanceof Error?err.message:'Could not load campaign folders.')
+  }finally{
+   setCampaignFoldersLoading(false)
+  }
+ },[])
+
  useEffect(()=>{void load();const timer=window.setInterval(()=>void load(),5000);return()=>window.clearInterval(timer)},[load])
  useEffect(()=>{setMobile(false)},[loc.pathname])
  useEffect(()=>{if(selectedCampaign)void loadCampaignPage(selectedCampaign,campaignOffset)},[selectedCampaign,campaignOffset,loadCampaignPage,campaigns])
+ useEffect(()=>{if(loc.pathname==='/campaigns')void loadCampaignFolders()},[loc.pathname,loadCampaignFolders])
 
  const title=nav.find(item=>item[0]===loc.pathname)?.[1]??'Dashboard'
  const onlineInstruments=instruments.filter(item=>instrumentState(item)==='online').length
  const instrumentErrors=instruments.filter(item=>instrumentState(item)==='error').length
  const activeCampaigns=campaigns.filter(c=>['running','paused','needs_attention'].includes(normalized(c.status)))
  const failedCampaigns=campaigns.filter(c=>normalized(c.status)==='needs_attention')
- const totalExperiments=campaigns.reduce((sum,c)=>sum+c.counts.total,0)
- const completedExperiments=campaigns.reduce((sum,c)=>sum+c.counts.completed,0)
- const orderedOngoing=experiments.filter(e=>['running','paused','needs_attention'].includes(normalized(e.status)))
 
  async function runCampaignAction(id:string,action:string){
   const retryMatch=action.match(/^retry:(.+)$/)
@@ -247,7 +262,7 @@ export default function App(){
   try{
    const campaign=await api.importCampaign(id)
    setCampaignIdInput('');setNotice('Imported campaign '+campaign.name+' with '+campaign.counts.total+' experiments.')
-   setSelectedCampaign(campaign.campaign_id);setCampaignOffset(0);await load()
+   setSelectedCampaign(campaign.campaign_id);setCampaignOffset(0);await load();await loadCampaignFolders()
   }catch(err){setNotice(err instanceof Error?err.message:'Campaign import failed.')}
   finally{setBusyAction('')}
  }
@@ -304,16 +319,16 @@ export default function App(){
        <PageHeading title="Laboratory overview" description="Campaign progress, current experiments, and instrument health." aside={<small>Updated {updated?.toLocaleTimeString()||'—'}</small>}/>
        <div className="instrument-summary">
         <Stat icon={<FlaskConical/>} label="Campaigns" value={campaigns.length} hint="Imported campaigns"/>
-        <Stat icon={<CheckCircle2/>} label="Experiments completed" value={completedExperiments} hint={'of '+totalExperiments.toLocaleString()+' campaign experiments'}/>
+        <Stat icon={<Activity/>} label="Campaigns in progress" value={campaigns.filter(c=>['running','paused'].includes(normalized(c.status))).length} hint="Running or paused"/>
         <Stat icon={<AlertCircle/>} label="Campaigns needing attention" value={failedCampaigns.length} hint="Operator decision required"/>
        </div>
        {failedCampaigns.length>0&&<div className="dashboard-section-heading"><div><h2>Requires attention</h2><p>Campaigns pause after experiment failure until an operator chooses how to proceed.</p></div></div>}
        <div className="dashboard-experiment-stack">
-        {failedCampaigns.map(c=><CampaignSummaryCard key={c.campaign_id} campaign={c} busy={busyAction.startsWith(c.campaign_id)} onAction={runCampaignAction} onSelect={selectCampaign}/>)}
+        {failedCampaigns.map(c=><CampaignSummaryCard key={c.campaign_id} campaign={c} busy={busyAction.startsWith(c.campaign_id)} onAction={runCampaignAction} onSelect={selectCampaign} showExperimentDetails={false}/>)}
        </div>
        <div className="dashboard-section-heading"><div><h2>Ongoing campaigns</h2><p>Live progress through each campaign's ordered experiment queue.</p></div><Link to="/campaigns">All campaigns →</Link></div>
        <div className="dashboard-experiment-stack">
-        {activeCampaigns.filter(c=>normalized(c.status)!=='needs_attention').map(c=><CampaignSummaryCard key={c.campaign_id} campaign={c} busy={busyAction.startsWith(c.campaign_id)} onAction={runCampaignAction} onSelect={selectCampaign}/>)}
+        {activeCampaigns.filter(c=>normalized(c.status)!=='needs_attention').map(c=><CampaignSummaryCard key={c.campaign_id} campaign={c} busy={busyAction.startsWith(c.campaign_id)} onAction={runCampaignAction} onSelect={selectCampaign} showExperimentDetails={false}/>)}
         {activeCampaigns.length===0&&<section className="panel ongoing-placeholder"><FlaskConical size={25}/><b>No ongoing campaigns</b><span>Import a Campaign Manager campaign and start its ordered experiment queue.</span><Link to="/campaigns">Open Campaigns →</Link></section>}
        </div>
        <div className="dashboard-section-heading"><div><h2>Instrument health</h2><p>Current station and instrument heartbeat reports.</p></div><Link to="/instruments">View instruments →</Link></div>
@@ -322,15 +337,24 @@ export default function App(){
         <Stat icon={<CheckCircle2/>} label="Online instruments" value={onlineInstruments} hint="Healthy heartbeat"/>
         <Stat icon={<AlertCircle/>} label="Instrument errors" value={instrumentErrors} hint="Fault or error status"/>
        </div>
-       {orderedOngoing.filter(e=>!e.campaign_id).length>0&&<><div className="dashboard-section-heading"><div><h2>Standalone experiments</h2><p>Experiments not managed by a campaign.</p></div><Link to="/experiments">All experiments →</Link></div><div className="dashboard-experiment-stack">{orderedOngoing.filter(e=>!e.campaign_id).map(e=><ExperimentCard key={e.experiment_id} experiment={e} actionBusy={busyAction} onStandaloneControl={standaloneControl} onDemoTaskAction={demoTaskAction}/>)}</div></>}
       </>}/>
       <Route path="/campaigns" element={<>
        <PageHeading title="Campaign manager" description="Import a complete Campaign Manager output folder and execute its experiments sequentially." aside={<Pill value={campaigns.length+' campaigns'}/>}/>
        <section className="panel import-panel">
         <h3><Upload size={15}/> Import Campaign Manager campaign</h3>
-        <p>Enter the campaign folder ID. AUTOMATE SDL reads campaign_master.yaml, generation_manifest.yaml, and each experiments/&lt;ID&gt;/experiment_setup.yaml from configured shared storage.</p>
-        <div className="import-controls"><input className="text-input" value={campaignIdInput} onChange={e=>setCampaignIdInput(e.target.value)} placeholder="Campaign folder ID, e.g. CAMPAIGN_001" onKeyDown={e=>{if(e.key==='Enter')void importCampaign()}}/><button className="action primary" disabled={!campaignIdInput.trim()||busyAction==='campaign-import'} onClick={()=>void importCampaign()}><Upload size={14}/>{busyAction==='campaign-import'?'Importing…':'Import campaign'}</button></div>
-        <small>Campaign files remain in shared campaign storage. Import registers every experiment in manifest order.</small>
+        <p>Choose a campaign folder from the configured shared-storage directory. AUTOMATE SDL reads its campaign master, generation manifest, and experiment setup files.</p>
+        {campaignFoldersError&&<p className="control-hint">{campaignFoldersError}</p>}
+        <div className="import-controls">
+         <label className="control-hint" htmlFor="campaign-folder-select">Campaign folder</label>
+         <select id="campaign-folder-select" className="text-input" value={campaignIdInput} disabled={campaignFoldersLoading||!campaignFolders.some(folder=>!folder.is_imported)} onChange={e=>setCampaignIdInput(e.target.value)}>
+          <option value="">{campaignFoldersLoading?'Loading campaign folders…':'Select a campaign folder'}</option>
+          {campaignFolders.map(folder=><option key={folder.campaign_id} value={folder.campaign_id} disabled={folder.is_imported}>{folder.campaign_id}{folder.is_imported?' (already imported)':''}</option>)}
+         </select>
+         <button className="action" type="button" title="Refresh campaign folders" disabled={campaignFoldersLoading} onClick={()=>void loadCampaignFolders()}><RefreshCw size={14}/> Refresh folders</button>
+         <button className="action primary" disabled={!campaignFolders.some(folder=>folder.campaign_id===campaignIdInput&&!folder.is_imported)||busyAction==='campaign-import'} onClick={()=>void importCampaign()}><Upload size={14}/>{busyAction==='campaign-import'?'Importing…':'Import campaign'}</button>
+        </div>
+        {!campaignFoldersLoading&&!campaignFoldersError&&!campaignFolders.length&&<small>No eligible campaign folders found under the configured campaigns_root.</small>}
+        <small>Only folders containing the required campaign files are listed. Already imported campaigns cannot be imported again.</small>
        </section>
        {selected&&<section className="panel selected-campaign">
         <div className="campaign-card-head"><div><small>Selected campaign</small><h3>{selected.name}</h3><small>{selected.campaign_id}</small></div><Pill value={niceStatus(selected.status)}/></div>
