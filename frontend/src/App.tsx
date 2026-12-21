@@ -316,20 +316,20 @@ export default function App(){
      {notice&&<div className="notice action-notice"><AlertCircle/><div>{notice}</div></div>}
      <Routes>
       <Route path="/" element={<>
-       <PageHeading title="Laboratory overview" description="Campaign progress, current experiments, and instrument health." aside={<small>Updated {updated?.toLocaleTimeString()||'—'}</small>}/>
+       <PageHeading title="Laboratory overview" description="Campaign status, execution progress, and instrument health." aside={<small>Updated {updated?.toLocaleTimeString()||'—'}</small>}/>
        <div className="instrument-summary">
         <Stat icon={<FlaskConical/>} label="Campaigns" value={campaigns.length} hint="Imported campaigns"/>
         <Stat icon={<Activity/>} label="Campaigns in progress" value={campaigns.filter(c=>['running','paused'].includes(normalized(c.status))).length} hint="Running or paused"/>
         <Stat icon={<AlertCircle/>} label="Campaigns needing attention" value={failedCampaigns.length} hint="Operator decision required"/>
        </div>
-       {failedCampaigns.length>0&&<div className="dashboard-section-heading"><div><h2>Requires attention</h2><p>Campaigns pause after experiment failure until an operator chooses how to proceed.</p></div></div>}
+       {failedCampaigns.length>0&&<div className="dashboard-section-heading"><div><h2>Requires attention</h2><p>Campaigns pause when a workflow needs an operator decision.</p></div></div>}
        <div className="dashboard-experiment-stack">
         {failedCampaigns.map(c=><CampaignSummaryCard key={c.campaign_id} campaign={c} busy={busyAction.startsWith(c.campaign_id)} onAction={runCampaignAction} onSelect={selectCampaign} showExperimentDetails={false}/>)}
        </div>
-       <div className="dashboard-section-heading"><div><h2>Ongoing campaigns</h2><p>Live progress through each campaign's ordered experiment queue.</p></div><Link to="/campaigns">All campaigns →</Link></div>
+       <div className="dashboard-section-heading"><div><h2>Ongoing campaigns</h2><p>Live progress through each campaign's ordered workflow.</p></div><Link to="/campaigns">All campaigns →</Link></div>
        <div className="dashboard-experiment-stack">
         {activeCampaigns.filter(c=>normalized(c.status)!=='needs_attention').map(c=><CampaignSummaryCard key={c.campaign_id} campaign={c} busy={busyAction.startsWith(c.campaign_id)} onAction={runCampaignAction} onSelect={selectCampaign} showExperimentDetails={false}/>)}
-        {activeCampaigns.length===0&&<section className="panel ongoing-placeholder"><FlaskConical size={25}/><b>No ongoing campaigns</b><span>Import a Campaign Manager campaign and start its ordered experiment queue.</span><Link to="/campaigns">Open Campaigns →</Link></section>}
+        {activeCampaigns.length===0&&<section className="panel ongoing-placeholder"><FlaskConical size={25}/><b>No ongoing campaigns</b><span>Import a Campaign Manager campaign and start its workflow.</span><Link to="/campaigns">Open Campaigns →</Link></section>}
        </div>
        <div className="dashboard-section-heading"><div><h2>Instrument health</h2><p>Current station and instrument heartbeat reports.</p></div><Link to="/instruments">View instruments →</Link></div>
        <div className="instrument-summary">
