@@ -74,7 +74,7 @@ def serialize_campaign(campaign: Campaign, db: Session):
                 "campaign_order": current_exp.campaign_order,
             }
             failed_task = db.query(Task).filter(Task.experiment_id == current_exp.id).order_by(Task.id.desc()).first()
-            if failed_task and failed_task.status in ("failed", "blocked", "cancelled"):
+            if campaign.status == "needs_attention" and current_exp.status == "needs_attention" and failed_task and failed_task.status in ("failed", "blocked", "cancelled"):
                 current_failure = {
                     "experiment_id": current_exp.experiment_id,
                     "source_experiment_id": current_exp.source_experiment_id,
