@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import hashlib
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -162,10 +163,12 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
                 raise ValueError(f"Experiment ID in {source_path} does not match manifest entry {source_id}.")
             if str(doc.get("campaign_id") or campaign_id) != campaign_id:
                 raise ValueError(f"Experiment {source_id} references another campaign.")
-            # EXP_0001 numbering restarts in each campaign. Use an internal, campaign-scoped ID.
-            runtime_id = f"{campaign_id}__{source_id}"
-            doc["experiment_id"] = runtime_id
-            source_yaml = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+            # Keep the Campaign Manager YAML byte-for-byte as the source record.
+            # Experiment IDs restart for every campaign, so use a compact,
+            # stable campaign fingerprint for the internal runtime identifier.
+            runtime_suffix = hashlib.sha256(campaign_id.encode("utf-8")).hexdigest()[:12]
+            runtime_id = f"{source_id}__{runtime_suffix}"
+            source_yaml = source_path.read_text(encoding="utf-8")
             parse_experiment_yaml(source_yaml)
             prepared.append((runtime_id, source_id, source_yaml, doc, order, source_path))
     except Exception as exc:
