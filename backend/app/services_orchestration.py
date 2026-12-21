@@ -370,7 +370,7 @@ def orchestration_tick():
         _apply_heartbeat(db)
         tasks=db.query(Task).all()
         for task in tasks: _sync_task_status(db,task)
-        campaigns = db.query(Campaign).filter(Campaign.status == 'running').all()
+        campaigns = db.query(Campaign).filter(Campaign.status.in_(['running', 'paused'])).all()
         campaign_experiment_ids = set()
         for campaign in campaigns:
             ordered = db.query(Experiment).filter(Experiment.campaign_id == campaign.id).order_by(Experiment.campaign_order).all()
@@ -385,6 +385,15 @@ def orchestration_tick():
                 campaign.current_experiment_id = current.experiment_id
                 if current.status in ('queued', 'ready', 'planned'):
                     current.status = 'running'
+            # Paused campaigns still monitor their active station task. A failure
+            # must become visible immediately, but no new task may be issued.
+            if campaign.status == 'paused':
+                exp_tasks = db.query(Task).filter(Task.experiment_id == current.id).order_by(Task.id).all()
+                latest = exp_tasks[-1] if exp_tasks else None
+                if latest and latest.status in ('failed', 'blocked', 'cancelled'):
+                    current.status = 'needs_attention'
+                    campaign.status = 'needs_attention'
+                continue
             if current.status == 'running':
                 exp_tasks = db.query(Task).filter(Task.experiment_id == current.id).order_by(Task.id).all()
                 latest = exp_tasks[-1] if exp_tasks else None
