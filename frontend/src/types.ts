@@ -11,7 +11,7 @@ export type Campaign = {
   current_experiment_id?:string|null;current_experiment?:CampaignExperiment|null;current_experiment_detail?:Experiment|null;
   failure_policy:string;stop_reason?:string|null;created_at?:string|null;
   counts:{total:number;completed:number;running:number;failed:number;skipped:number;remaining:number};
-  experiments:CampaignExperiment[];current_failure?:CampaignFailure|null;
+  upcoming_experiments?:CampaignExperiment[];current_failure?:CampaignFailure|null;
 }
 export type CampaignExperimentsPage = {total:number;offset:number;limit:number;experiments:CampaignExperiment[]}
 export type Health = {status:string;timestamp?:string}
