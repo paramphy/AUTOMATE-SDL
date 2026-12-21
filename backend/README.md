@@ -39,7 +39,7 @@ The backend expects the Campaign Manager output structure:
 
 The importer reads the manifest's `experiment_ids` array and validates each corresponding experiment setup in manifest order. It preserves each source YAML file, stores the source experiment ID, and assigns a campaign-scoped runtime ID because source IDs restart within each campaign. No changes are written back to Campaign Manager.
 
-The frontend sends only the campaign folder ID. The backend resolves it beneath `campaigns_root`; arbitrary filesystem paths are not accepted.
+The frontend sends only the campaign folder ID. The backend resolves it beneath `campaigns_root`; arbitrary filesystem paths are not accepted. The `GET /api/v1/campaigns/folders` endpoint lists direct child folders that contain the required campaign master and generation manifest files, and indicates which folders have already been imported.
 
 ## Campaign execution
 
