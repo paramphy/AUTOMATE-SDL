@@ -24,11 +24,11 @@ SDL Plans/
         └── ...
 ```
 
-Open **Campaigns** in AUTOMATE SDL, enter the campaign folder ID, and choose **Import campaign**. The backend reads the campaign master and imports every experiment listed in `experiments/generation_manifest.yaml`, in manifest order. It validates the referenced setup files and their IDs before saving any campaign records. Import does not regenerate experiments or modify the Campaign Manager files.
+Open **Campaigns** in AUTOMATE SDL, select an eligible folder from the campaign-folder dropdown, and choose **Import campaign**. The dropdown lists valid campaign folders found under `paths.campaigns_root`; already imported folders are marked and cannot be selected again. The backend reads the campaign master and imports every experiment listed in `experiments/generation_manifest.yaml`, in manifest order. It validates the referenced setup files and their IDs before saving any campaign records. Import does not regenerate experiments or modify the Campaign Manager files.
 
-Campaigns are the unit of submission; experiments are the unit of execution; instrument tasks are the unit of station work. Starting a campaign runs one experiment at a time. Only after all steps in the current experiment finish successfully does the orchestrator advance to the next experiment. The dashboard shows campaign totals, progress, current workflow, and the next experiments.
+Campaigns are the unit of submission; experiments are the unit of execution; instrument tasks are the unit of station work. Starting a campaign runs one experiment at a time. Only after all steps in the current experiment finish successfully does the orchestrator advance to the next experiment. The dashboard shows campaign-level status and progress together with instrument health. Experiment-specific workflow details remain on the Campaigns and Experiments pages.
 
-If a station reports a failed, blocked, or cancelled task, campaign progression stops and the dashboard shows the failed experiment and error. The operator can:
+If a station reports a failed, blocked, or cancelled task, campaign progression stops and the campaign is marked as needing attention. The failed experiment and error details are shown on the Campaigns page. The operator can:
 
 - **Retry experiment**: issue a new task attempt for the failed workflow step. The original failed task remains in task history.
 - **Skip experiment**: mark the failed experiment as skipped and proceed to the next manifest entry.
@@ -177,6 +177,7 @@ Pause stops issuing new tasks only. Resume allows task issuance to continue. Abo
 - `GET /api/v1/instruments`
 - `GET /api/v1/experiments?offset=0&limit=10` (paginated; default 10)
 - `GET /api/v1/campaigns`
+- `GET /api/v1/campaigns/folders` (eligible folders under `campaigns_root`, with imported state)
 - `POST /api/v1/campaigns/import` with `{ "campaign_id": "<CAMPAIGN_ID>" }`
 - `GET /api/v1/campaigns/{campaign_id}`
 - `POST /api/v1/campaigns/{campaign_id}/start|pause|resume|stop`

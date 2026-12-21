@@ -14,4 +14,5 @@ export type Campaign = {
   upcoming_experiments?:CampaignExperiment[];current_failure?:CampaignFailure|null;
 }
 export type CampaignExperimentsPage = {total:number;offset:number;limit:number;experiments:CampaignExperiment[]}
+export type CampaignFolder = {campaign_id:string;is_imported:boolean}
 export type Health = {status:string;timestamp?:string}
