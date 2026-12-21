@@ -10,7 +10,7 @@ const nav=[['/','Dashboard',LayoutDashboard],['/campaigns','Campaigns',FlaskConi
 const normalized=(value?:string|null)=>String(value||'unknown').trim().toLowerCase().replace(/[- ]/g,'_')
 const niceStatus=(value?:string|null)=>normalized(value).replace(/_/g,' ')
 const heartbeat=(value?:string|null)=>{if(!value)return'No heartbeat received';const date=new Date(value);return Number.isNaN(date.getTime())?'Invalid timestamp':date.toLocaleString()}
-const instrumentState=(item:Instrument)=>{const raw=normalized(item.status);if(['error','fault','failed','needs_attention'].includes(raw))return'error';if(item.is_alive===true)return'online';if(item.is_alive===false)return'offline';if(['online','ready','idle','available','connected','busy','running'].includes(raw))return'online';return'offline'}
+const instrumentState=(item:Instrument)=>{const raw=normalized(item.status);if(['error','fault','failed','needs_attention'].includes(raw))return'error';if(raw==='unavailable')return'unavailable';if(raw==='unknown')return'unknown';if(item.is_alive===true)return'online';if(item.is_alive===false)return'offline';if(['online','ready','idle','available','connected','busy','running'].includes(raw))return'online';return'offline'}
 
 function Pill({value}:{value:string}){return <span className={'pill '+normalized(value)}>{value}</span>}
 function Empty({children}:{children:ReactNode}){return <div className="empty">{children}</div>}
@@ -416,7 +416,7 @@ export default function App(){
       </>}/>
       <Route path="/instruments" element={<>
        <PageHeading title="Instruments" description="Instrument heartbeat is independent of the host PC." aside={<Pill value={instruments.length+' instruments'}/>}/>
-       <section className="panel"><table><thead><tr><th>Instrument</th><th>Type</th><th>Machine</th><th>Status</th><th>Last heartbeat</th></tr></thead><tbody>{instruments.map(i=><tr key={i.id}><td><b>{i.name}</b><small>{i.instrument_id}</small></td><td>{i.instrument_type||i.type||'—'}</td><td>{i.machine?.name||i.machine_name||'—'}</td><td><Pill value={niceStatus(instrumentState(i))}/></td><td>{heartbeat(i.last_heartbeat)}</td></tr>)}</tbody></table></section>
+       <section className="panel"><table><thead><tr><th>Instrument</th><th>Type</th><th>Machine</th><th>Status</th><th>Health detail</th><th>Last heartbeat</th></tr></thead><tbody>{instruments.map(i=><tr key={i.id}><td><b>{i.name}</b><small>{i.instrument_id}</small></td><td>{i.instrument_type||i.type||'—'}</td><td>{i.machine?.name||i.machine_name||'—'}</td><td><Pill value={niceStatus(instrumentState(i))}/></td><td className="instrument-health-detail">{i.heartbeat_message||'—'}</td><td>{heartbeat(i.last_heartbeat)}</td></tr>)}</tbody></table></section>
       </>}/>
       <Route path="/tasks" element={<>
        <PageHeading title="Tasks & queue" description="Individual instrument operations and their station-reported status." aside={<Pill value={tasks.length+' tasks'}/>}/>

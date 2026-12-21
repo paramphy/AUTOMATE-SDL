@@ -162,8 +162,14 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
             if not source_path.is_file():
                 raise ValueError(f"Missing experiment setup: experiments/{source_id}/experiment_setup.yaml")
             doc = yaml.safe_load(source_path.read_text(encoding="utf-8")) or {}
-            if str(doc.get("experiment_id") or "") != source_id:
-                raise ValueError(f"Experiment ID in {source_path} does not match manifest entry {source_id}.")
+            yaml_experiment_id = str(doc.get("experiment_id") or "").strip()
+            if yaml_experiment_id != source_id:
+                raise ValueError(
+                    f"Experiment ID mismatch in {source_path}: "
+                    f"the YAML declares {yaml_experiment_id!r}, "
+                    f"but generation_manifest.yaml lists {source_id!r}. "
+                    "Regenerate the experiment set or correct this setup file."
+                )
             if str(doc.get("campaign_id") or campaign_id) != campaign_id:
                 raise ValueError(f"Experiment {source_id} references another campaign.")
             # Keep the Campaign Manager YAML byte-for-byte as the source record.

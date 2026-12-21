@@ -13,7 +13,7 @@ COLUMNS = {
         "campaign_order": "INTEGER", "control_command": "VARCHAR(30) NOT NULL DEFAULT 'run'",
         "current_step_index": "INTEGER NOT NULL DEFAULT 0", "retry_step_index": "INTEGER",
     },
-    "instruments": {"is_alive": "BOOLEAN", "last_heartbeat": "DATETIME"},
+    "instruments": {"is_alive": "BOOLEAN", "last_heartbeat": "DATETIME", "heartbeat_message": "TEXT"},
     "tasks": {
         "task_id": "VARCHAR(120)", "step_id": "VARCHAR(120)", "operation": "VARCHAR(120)",
         "parameters": "JSON", "destination": "TEXT", "output_files": "JSON", "error": "TEXT",
