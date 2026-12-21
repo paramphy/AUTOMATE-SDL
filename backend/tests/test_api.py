@@ -39,3 +39,31 @@ characterization:
     assert steps[0]["experiment_name"] == "rgb"
     assert steps[0]["parameters"]["exposure_ms"] == 500.0
     assert steps[0]["parameters"]["gain"] == 0
+
+
+def test_measurement_mode_does_not_replace_instrument_data_type():
+    from app.services_orchestration import parse_experiment_yaml
+
+    source = """\
+schema_version: '2.0'
+campaign_id: CAMPAIGN_TEST
+experiment_id: EXP_0002
+materials:
+  elements: [Rh, Os]
+  stoichiometry: {}
+synthesis:
+  deposition:
+    enabled: false
+  post_processing:
+    enabled: false
+characterization:
+  - technique: raman
+    enabled: true
+    measurement_mode: map
+"""
+    _, steps = parse_experiment_yaml(source)
+
+    assert len(steps) == 1
+    assert steps[0]["experiment_type"] == "raman"
+    assert steps[0]["experiment_name"] == "raman"
+    assert steps[0]["parameters"]["measurement_mode"] == "map"
