@@ -209,7 +209,7 @@ export default function App(){
 
  useEffect(()=>{void load();const timer=window.setInterval(()=>void load(),5000);return()=>window.clearInterval(timer)},[load])
  useEffect(()=>{setMobile(false)},[loc.pathname])
- useEffect(()=>{if(selectedCampaign)void loadCampaignPage(selectedCampaign,campaignOffset)},[selectedCampaign,campaignOffset,loadCampaignPage])
+ useEffect(()=>{if(selectedCampaign)void loadCampaignPage(selectedCampaign,campaignOffset)},[selectedCampaign,campaignOffset,loadCampaignPage,campaigns])
 
  const title=nav.find(item=>item[0]===loc.pathname)?.[1]??'Dashboard'
  const onlineInstruments=instruments.filter(item=>instrumentState(item)==='online').length
