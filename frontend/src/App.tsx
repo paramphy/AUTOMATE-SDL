@@ -140,6 +140,12 @@ function CampaignSummaryCard({campaign,busy,onAction,onSelect}:{campaign:Campaig
   {campaign.current_experiment_detail&&<div className="campaign-current-workflow">
    <WorkflowDiagram tasks={campaign.current_experiment_detail.tasks||[]} plannedSteps={campaign.current_experiment_detail.planned_steps||[]}/>
   </div>}
+  {(campaign.upcoming_experiments||[]).length>0&&<div className="upcoming-list">
+   <b>Up next</b>
+   {(campaign.upcoming_experiments||[]).map(item=><div className="upcoming-row" key={item.experiment_id}>
+    <span>{item.source_experiment_id||item.experiment_id}</span><small>#{item.campaign_order}</small>
+   </div>)}
+  </div>}
   {failed&&<div className="failure-panel">
    <div className="failure-heading"><AlertCircle size={17}/><b>Experiment needs attention</b></div>
    <b>{failed.source_experiment_id||failed.experiment_id} · {failed.task_name}</b>
@@ -347,6 +353,12 @@ export default function App(){
          <h3>Current experiment · {selected.current_experiment_detail.source_experiment_id||selected.current_experiment_detail.experiment_id}</h3>
          <WorkflowDiagram tasks={selected.current_experiment_detail.tasks||[]} plannedSteps={selected.current_experiment_detail.planned_steps||[]}/>
          <TaskRows tasks={selected.current_experiment_detail.tasks||[]}/>
+        </div>}
+        {(selected.upcoming_experiments||[]).length>0&&<div className="upcoming-list selected-upcoming">
+         <b>Upcoming experiments</b>
+         {(selected.upcoming_experiments||[]).map(item=><div className="upcoming-row" key={item.experiment_id}>
+          <span>{item.source_experiment_id||item.experiment_id}</span><small>Experiment {item.campaign_order} · {niceStatus(item.status)}</small>
+         </div>)}
         </div>}
         <div className="dashboard-section-heading"><div><h3>Campaign experiments</h3><p>Manifest order · page size 10.</p></div></div>
         <div className="campaign-experiment-list">{allCampaignExperiments.map(item=><div className="campaign-experiment-row" key={item.experiment_id}>
