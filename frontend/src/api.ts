@@ -1,4 +1,4 @@
-import type {Health,Instrument,Machine,Experiment,Task,PaginatedExperiments,Campaign,CampaignExperimentsPage} from './types'
+import type {Health,Instrument,Machine,Experiment,Task,PaginatedExperiments,Campaign,CampaignExperimentsPage,CampaignFolder} from './types'
 
 async function request<T>(path:string,options:RequestInit={}):Promise<T>{
   let response:Response
@@ -21,6 +21,7 @@ export const api={
   instruments:()=>request<Instrument[]>('/api/v1/instruments'),
   experiments:(offset=0,limit=10)=>request<PaginatedExperiments>(`/api/v1/experiments?offset=${offset}&limit=${limit}`),
   campaigns:()=>request<Campaign[]>('/api/v1/campaigns'),
+  campaignFolders:()=>request<CampaignFolder[]>('/api/v1/campaigns/folders'),
   campaignExperiments:(id:string,offset=0,limit=10)=>request<CampaignExperimentsPage>(`/api/v1/campaigns/${encodeURIComponent(id)}/experiments?offset=${offset}&limit=${limit}`),
   tasks:()=>request<Task[]>('/api/v1/tasks'),
   importCampaign:(campaign_id:string)=>request<Campaign>('/api/v1/campaigns/import',{method:'POST',body:JSON.stringify({campaign_id})}),
