@@ -15,7 +15,7 @@ async def lifespan(app: FastAPI):
     try: await monitor
     except asyncio.CancelledError: pass
 
-app = FastAPI(title="AUTOMATE SDL API", version="0.4.2", description="File-driven SDL workflow orchestration and monitoring.", lifespan=lifespan)
+app = FastAPI(title="AUTOMATE SDL API", version="0.5.0", description="File-driven SDL workflow orchestration and monitoring.", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.include_router(health.router,prefix="/api/v1/health",tags=["Health"])
 app.include_router(machines.router,prefix="/api/v1/machines",tags=["Machines"])
@@ -25,4 +25,4 @@ app.include_router(campaigns.router,prefix="/api/v1/campaigns",tags=["Campaigns"
 app.include_router(tasks.router,prefix="/api/v1/tasks",tags=["Tasks"])
 app.include_router(demo.router,prefix="/api/v1/demo",tags=["Demo simulator"])
 @app.get("/")
-def root(): return {"name":"SDL Control Center API","version":"0.4.2","docs":"/docs"}
+def root(): return {"name":"AUTOMATE SDL API","version":"0.5.0","docs":"/docs"}
