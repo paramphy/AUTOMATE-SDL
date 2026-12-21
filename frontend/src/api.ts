@@ -1,17 +1,35 @@
-import type {Health,Instrument,Machine,Experiment,Task} from './types'
+import type {Health,Instrument,Machine,Experiment,Task,PaginatedExperiments,Campaign,CampaignExperimentsPage} from './types'
+
 async function request<T>(path:string,options:RequestInit={}):Promise<T>{
   let response:Response
-  try {response=await fetch(path,{...options,headers:{Accept:'application/json','Content-Type':'application/json',...(options.headers||{})}})}
-  catch {throw new Error('Cannot reach FastAPI. Check that the backend is running.')}
-  if(!response.ok){let message=await response.text();try{const parsed=JSON.parse(message);message=parsed.detail||message}catch{};throw new Error(`Backend returned ${response.status}: ${message}`)}
+  try {
+    response=await fetch(path,{...options,headers:{Accept:'application/json','Content-Type':'application/json',...(options.headers||{})}})
+  } catch {
+    throw new Error('Cannot reach FastAPI. Check that the backend is running.')
+  }
+  if(!response.ok){
+    let message=await response.text()
+    try {const parsed=JSON.parse(message);message=parsed.detail||message}catch{}
+    throw new Error(`Backend returned ${response.status}: ${message}`)
+  }
   return response.json() as Promise<T>
 }
+
 export const api={
   health:()=>request<Health>('/api/v1/health'),
   machines:()=>request<Machine[]>('/api/v1/machines'),
   instruments:()=>request<Instrument[]>('/api/v1/instruments'),
-  experiments:()=>request<Experiment[]>('/api/v1/experiments'),
+  experiments:(offset=0,limit=10)=>request<PaginatedExperiments>(`/api/v1/experiments?offset=${offset}&limit=${limit}`),
+  campaigns:()=>request<Campaign[]>('/api/v1/campaigns'),
+  campaignExperiments:(id:string,offset=0,limit=10)=>request<CampaignExperimentsPage>(`/api/v1/campaigns/${encodeURIComponent(id)}/experiments?offset=${offset}&limit=${limit}`),
   tasks:()=>request<Task[]>('/api/v1/tasks'),
+  importCampaign:(campaign_id:string)=>request<Campaign>('/api/v1/campaigns/import',{method:'POST',body:JSON.stringify({campaign_id})}),
+  campaignStart:(id:string)=>request<Campaign>(`/api/v1/campaigns/${encodeURIComponent(id)}/start`,{method:'POST'}),
+  campaignPause:(id:string)=>request<Campaign>(`/api/v1/campaigns/${encodeURIComponent(id)}/pause`,{method:'POST'}),
+  campaignResume:(id:string)=>request<Campaign>(`/api/v1/campaigns/${encodeURIComponent(id)}/resume`,{method:'POST'}),
+  campaignStop:(id:string)=>request<Campaign>(`/api/v1/campaigns/${encodeURIComponent(id)}/stop`,{method:'POST'}),
+  campaignRetry:(id:string,eid:string)=>request<Campaign>(`/api/v1/campaigns/${encodeURIComponent(id)}/experiments/${encodeURIComponent(eid)}/retry`,{method:'POST'}),
+  campaignSkip:(id:string,eid:string)=>request<Campaign>(`/api/v1/campaigns/${encodeURIComponent(id)}/experiments/${encodeURIComponent(eid)}/skip`,{method:'POST'}),
   importExperiment:(yaml_text:string)=>request<Experiment>('/api/v1/experiments/import',{method:'POST',body:JSON.stringify({yaml_text})}),
   start:(id:string)=>request<Experiment>(`/api/v1/experiments/${encodeURIComponent(id)}/start`,{method:'POST'}),
   pause:(id:string)=>request<Experiment>(`/api/v1/experiments/${encodeURIComponent(id)}/pause`,{method:'POST'}),

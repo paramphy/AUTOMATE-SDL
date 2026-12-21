@@ -1,13 +1,44 @@
-# SDL Control Center – orchestration integration
+# AUTOMATE SDL
 
-**Version 0.4.5**
+**Version 0.5.0**
 
-This version uses a single YAML configuration file. No `.env` file or environment variables are required for normal setup.
+AUTOMATE SDL combines the Campaign Manager integration, Control Center dashboard, sequential campaign orchestration, and independently deployed station agents. The Control Center and orchestrator use SQLite and a shared-folder instruction/status protocol; station agents do not connect to the backend API or database.
 
+The application is configured through `backend/config/orchestration_config.yaml`. No environment variables are required for normal setup.
 
-## Dashboard experiment ordering (v0.4.5)
+## Campaign import and execution (v0.5.0)
 
-The Dashboard has a dedicated **Running experiments** section at the top of the experiment area. Every experiment with `running` status is shown there, with its quick controls. If none are running, the section remains visible and displays “No experiments currently running.” A separate **Other experiments** section shows the latest five non-running experiments.
+Campaign Manager generates one campaign folder containing a master definition, a generation manifest, and one `experiment_setup.yaml` for every generated experiment. Set `paths.campaigns_root` to the parent folder used by Campaign Manager. The default configuration points to the laboratory's `SDL Plans` share.
+
+Expected layout:
+
+```text
+SDL Plans/
+└── <CAMPAIGN_ID>/
+    ├── campaign_master.yaml
+    ├── experiment_setup.yaml
+    └── experiments/
+        ├── generation_manifest.yaml
+        ├── EXP_0001/experiment_setup.yaml
+        ├── EXP_0002/experiment_setup.yaml
+        └── ...
+```
+
+Open **Campaigns** in AUTOMATE SDL, enter the campaign folder ID, and choose **Import campaign**. The backend reads the campaign master and imports every experiment listed in `experiments/generation_manifest.yaml`, in manifest order. It validates the referenced setup files and their IDs before saving any campaign records. Import does not regenerate experiments or modify the Campaign Manager files.
+
+Campaigns are the unit of submission; experiments are the unit of execution; instrument tasks are the unit of station work. Starting a campaign runs one experiment at a time. Only after all steps in the current experiment finish successfully does the orchestrator advance to the next experiment. The dashboard shows campaign totals, progress, current workflow, and the next experiments.
+
+If a station reports a failed, blocked, or cancelled task, campaign progression stops and the dashboard shows the failed experiment and error. The operator can:
+
+- **Retry experiment**: issue a new task attempt for the failed workflow step. The original failed task remains in task history.
+- **Skip experiment**: mark the failed experiment as skipped and proceed to the next manifest entry.
+- **Stop campaign**: stop issuing new tasks for the campaign. Already-issued station tasks are not remotely interrupted.
+
+Pause prevents new task issuance but does not interrupt tasks already issued to stations. The orchestrator continues monitoring their status while paused; a failure is still surfaced to the dashboard. Resume continues the queue. Stopping a campaign is terminal.
+
+The **Experiments** tab shows 10 records per page initially. Pagination changes only the displayed records; all imported experiments remain in SQLite and in the campaign queue.
+
+Campaign Manager experiment identifiers such as `EXP_0001` can repeat across campaigns. AUTOMATE SDL keeps the source identifier for display and uses a campaign-scoped runtime identifier internally to avoid database and task collisions. This runtime identifier is used in the shared data path.
 
 ## 1. Configure the application
 
@@ -144,7 +175,13 @@ Pause stops issuing new tasks only. Resume allows task issuance to continue. Abo
 - `GET /api/v1/health`
 - `GET /api/v1/machines`
 - `GET /api/v1/instruments`
-- `GET /api/v1/experiments`
+- `GET /api/v1/experiments?offset=0&limit=10` (paginated; default 10)
+- `GET /api/v1/campaigns`
+- `POST /api/v1/campaigns/import` with `{ "campaign_id": "<CAMPAIGN_ID>" }`
+- `GET /api/v1/campaigns/{campaign_id}`
+- `POST /api/v1/campaigns/{campaign_id}/start|pause|resume|stop`
+- `POST /api/v1/campaigns/{campaign_id}/experiments/{experiment_id}/retry|skip`
+- `GET /api/v1/campaigns/{campaign_id}/experiments?offset=0&limit=10`
 - `POST /api/v1/experiments/import`
 - `POST /api/v1/experiments/{id}/start`
 - `POST /api/v1/experiments/{id}/pause`

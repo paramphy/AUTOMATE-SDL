@@ -7,7 +7,7 @@ import yaml
 from sqlalchemy.orm import Session
 from app.core.config import (APP_CONFIG, SHARED_ROOT, HEARTBEAT_STALE_SECONDS, MONITOR_INTERVAL_SECONDS, INSTRUCTION_DIRECTORY, STATUS_DIRECTORY, HEARTBEAT_DIRECTORY, EXPERIMENTS_DIRECTORY)
 from app.database.session import SessionLocal
-from app.models import Experiment, Task, TaskEvent, Machine, Instrument
+from app.models import Campaign, Experiment, Task, TaskEvent, Machine, Instrument
 
 
 def utcnow(): return datetime.now(timezone.utc)
@@ -45,31 +45,38 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
         technique=str(item.get('technique') or '').strip()
         if not technique: continue
         key=_normal(technique)
-        machine=routes.get(key)
+        route_key = 'thorcam' if key == 'thorlabs_camera' else key
+        machine=routes.get(route_key) or routes.get(key)
         if not machine:
             raise ValueError(f"No station route configured for characterization technique '{technique}'. Add it to routes in orchestration_config.yaml.")
         params={k:v for k,v in item.items() if k not in ('technique','enabled', 'experiment_name', 'experiment_type', 'sample_id', 'operator_instructions', 'instrument_id')}
-        if key == 'thorcam':
+        if key in ('thorcam', 'thorlabs_camera'):
             # ThorCam captures RGB images; its station consumes exposure_ms and gain.
             params.setdefault('exposure_ms', 500.0)
             params.setdefault('gain', 0)
         else:
             params.update({'materials':materials})
             if doc.get('measurement_coordinates') is not None: params['measurement_coordinates']=doc.get('measurement_coordinates')
+        # Keep the instrument/technique type separate from a measurement mode
+        # or user-facing experiment name. This controls the shared data folder suffix.
+        experiment_type = str(
+            item.get('experiment_type') or
+            ('rgb' if key in ('thorcam', 'thorlabs_camera') else technique.lower())
+        )
         experiment_name = (
-            item.get('experiment_name') or item.get('experiment_type') or
-            item.get('name') or item.get('measurement_mode') or
-            doc.get('experiment_name') or ('rgb' if key == 'thorcam' else technique.lower())
+            item.get('experiment_name') or item.get('name') or
+            doc.get('experiment_name') or experiment_type
         )
         steps.append({
             'step_id':key.upper(),
             'name':f"{technique.replace('_',' ').title()} characterization",
             'machine_id':machine,
             'instrument_id':item.get('instrument_id'),
+            'experiment_type':experiment_type,
             'experiment_name':str(experiment_name),
             'sample_id':item.get('sample_id') or doc.get('sample_id'),
             'operator_instructions':item.get('operator_instructions') or doc.get('operator_instructions'),
-            'operation':operation_names.get(key, key),
+            'operation':operation_names.get(key, operation_names.get(route_key, 'camera.capture' if key == 'thorlabs_camera' else key)),
             'parameters':params,
         })
     return steps
@@ -294,11 +301,11 @@ def _create_next_task(db: Session, exp: Experiment):
     if exp.status!='running': return
     doc, steps=parse_experiment_yaml(exp.source_yaml or '')
     existing=db.query(Task).filter(Task.experiment_id==exp.id).order_by(Task.id).all()
-    if existing:
-        last=existing[-1]
-        if last.status not in ('completed',): return
+    if exp.retry_step_index is not None:
+        next_index=exp.retry_step_index
+    else:
+        if existing and existing[-1].status != 'completed': return
         next_index=exp.current_step_index
-    else: next_index=exp.current_step_index
     if next_index>=len(steps):
         exp.status='completed'; return
     step=steps[next_index]
@@ -306,13 +313,13 @@ def _create_next_task(db: Session, exp: Experiment):
     if not machine:
         machine=Machine(machine_id=step['machine_id'],name=step['machine_id'].replace('-',' ').title(),status='unknown')
         db.add(machine); db.flush()
+    experiment_type = str(step.get('experiment_type') or ('rgb' if str(step.get('operation') or '').lower() == 'camera.capture' else step['step_id'].lower()))
+    experiment_name = str(step.get('experiment_name') or experiment_type)
+    destination=f"data/{exp.experiment_id}/{exp.experiment_id}_{experiment_type}"
     task_id=f"task-{exp.experiment_id}-{next_index+1:03d}-{uuid.uuid4().hex[:8]}"
-    experiment_name = str(step.get('experiment_name') or doc.get('experiment_name') or doc.get('description') or exp.name or exp.experiment_id)
-    if str(step.get('operation') or '').lower() == 'camera.capture':
-        destination=f"data/{exp.experiment_id}/{exp.experiment_id}_{experiment_name}"
-    else:
-        destination=f"data/{exp.experiment_id}/{step['step_id'].lower()}"
     instrument_id = step.get('instrument_id')
+    if not instrument_id and _normal(str(step.get('step_id', ''))) == 'thorlabs_camera':
+        instrument_id = 'THORCAM'
     if not instrument_id:
         configured = _station_dirs().get(step['machine_id'], {}).get('instruments', [])
         if isinstance(configured, dict):
@@ -337,6 +344,9 @@ def _create_next_task(db: Session, exp: Experiment):
       'machine_id':step['machine_id'],
       'instrument_id':instrument_id,
       'experiment_name':experiment_name,
+      'experiment_type':experiment_type,
+      'source_experiment_id':exp.source_experiment_id or exp.experiment_id,
+      'campaign_id':exp.campaign.campaign_id if exp.campaign else None,
       'experiment_id':exp.experiment_id,
       'sample_id':sample_id,
       'step_id':step['step_id'],
@@ -349,7 +359,8 @@ def _create_next_task(db: Session, exp: Experiment):
     task=Task(task_id=task_id,step_id=step['step_id'],name=step['name'],task_type=step['operation'],operation=step['operation'],parameters=parameters,destination=destination,status='pending',machine_id=machine.id,experiment_id=exp.id)
     db.add(task); db.flush(); _event(db,task,'issued','Task instruction published; awaiting station execution/sample confirmation.')
     _atomic_json(_instruction_file(task),instruction)
-    exp.current_step_index=next_index+1
+    exp.current_step_index=max(exp.current_step_index, next_index+1)
+    exp.retry_step_index=None
 
 def _refresh_demo_heartbeats():
     if not load_config().get('settings', {}).get('demo_mode_enabled', False): return
@@ -365,17 +376,58 @@ def orchestration_tick():
         _apply_heartbeat(db)
         tasks=db.query(Task).all()
         for task in tasks: _sync_task_status(db,task)
-        for exp in db.query(Experiment).all():
-            if exp.status=='running':
-                # If a task exists for the most recently issued step, wait for it to complete.
-                exp_tasks=db.query(Task).filter(Task.experiment_id==exp.id).order_by(Task.id).all()
-                if exp_tasks and exp_tasks[-1].status in ('failed', 'blocked', 'cancelled'):
-                    exp.status='needs_attention'
+        campaigns = db.query(Campaign).filter(Campaign.status.in_(['running', 'paused'])).all()
+        campaign_experiment_ids = set()
+        for campaign in campaigns:
+            ordered = db.query(Experiment).filter(Experiment.campaign_id == campaign.id).order_by(Experiment.campaign_order).all()
+            campaign_experiment_ids.update(item.id for item in ordered)
+            current = next((item for item in ordered if item.experiment_id == campaign.current_experiment_id), None)
+            if current is None:
+                current = next((item for item in ordered if item.status not in ('completed', 'skipped')), None)
+                if current is None:
+                    campaign.status = 'completed'
+                    campaign.current_experiment_id = None
+                    continue
+                campaign.current_experiment_id = current.experiment_id
+                if current.status in ('queued', 'ready', 'planned'):
+                    current.status = 'running'
+            # Paused campaigns still monitor their active station task. A failure
+            # must become visible immediately, but no new task may be issued.
+            if campaign.status == 'paused':
+                exp_tasks = db.query(Task).filter(Task.experiment_id == current.id).order_by(Task.id).all()
+                latest = exp_tasks[-1] if exp_tasks else None
+                if latest and latest.status in ('failed', 'blocked', 'cancelled'):
+                    current.status = 'needs_attention'
+                    campaign.status = 'needs_attention'
+                continue
+            if current.status == 'running':
+                exp_tasks = db.query(Task).filter(Task.experiment_id == current.id).order_by(Task.id).all()
+                latest = exp_tasks[-1] if exp_tasks else None
+                if latest and latest.status in ('failed', 'blocked', 'cancelled') and current.retry_step_index is None:
+                    current.status = 'needs_attention'
+                    campaign.status = 'needs_attention'
                 else:
-                    _create_next_task(db,exp)
-            elif exp.status in ('paused','aborted'):
-                # Status monitoring continues, but no task issuance occurs.
-                pass
+                    _create_next_task(db, current)
+                    if current.status == 'completed':
+                        next_exp = next((item for item in ordered if item.campaign_order > current.campaign_order and item.status not in ('completed', 'skipped')), None)
+                        if next_exp is None:
+                            campaign.status = 'completed'
+                            campaign.current_experiment_id = None
+                        else:
+                            campaign.current_experiment_id = next_exp.experiment_id
+                            next_exp.status = 'running'
+            elif current.status == 'needs_attention':
+                campaign.status = 'needs_attention'
+        for exp in db.query(Experiment).all():
+            if exp.campaign_id is not None or exp.id in campaign_experiment_ids:
+                continue
+            if exp.status == 'running':
+                exp_tasks = db.query(Task).filter(Task.experiment_id == exp.id).order_by(Task.id).all()
+                latest = exp_tasks[-1] if exp_tasks else None
+                if latest and latest.status in ('failed', 'blocked', 'cancelled') and exp.retry_step_index is None:
+                    exp.status = 'needs_attention'
+                else:
+                    _create_next_task(db, exp)
         db.commit()
     except Exception:
         db.rollback(); raise
