@@ -226,12 +226,18 @@ def list_campaign_folders(db: Session = Depends(get_db)):
     for folder in entries:
         if folder.is_symlink() or not folder.is_dir():
             continue
+        try:
+            resolved_folder = folder.resolve(strict=True)
+        except (OSError, RuntimeError):
+            continue
+        if resolved_folder.parent != root:
+            continue
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{2,79}", folder.name):
             continue
-        master_path = folder / "campaign_master.yaml"
+        master_path = resolved_folder / "campaign_master.yaml"
         if not master_path.is_file():
-            master_path = folder / "experiment_setup.yaml"
-        manifest_path = folder / "experiments" / "generation_manifest.yaml"
+            master_path = resolved_folder / "experiment_setup.yaml"
+        manifest_path = resolved_folder / "experiments" / "generation_manifest.yaml"
         if not master_path.is_file() or not manifest_path.is_file():
             continue
         folders.append({
