@@ -380,7 +380,7 @@ def test_campaign_scheduler_pipelines_experiments_across_instruments(monkeypatch
         lambda path, payload: published.append((path, payload)),
     )
 
-    source_template = """\\
+    source_template = """
 experiment_id: {experiment_id}
 description: Scheduler pipeline test
 materials: {{}}
@@ -392,8 +392,7 @@ synthesis:
     enabled: false
 characterization:
   - technique: raman
-    enabled: true
-"""
+    enabled: true"""
     try:
         campaign = Campaign(
             campaign_id="CAMPAIGN_PIPELINE",
