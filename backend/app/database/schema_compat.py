@@ -15,7 +15,7 @@ COLUMNS = {
     },
     "instruments": {"is_alive": "BOOLEAN", "last_heartbeat": "DATETIME", "heartbeat_message": "TEXT"},
     "tasks": {
-        "task_id": "VARCHAR(120)", "step_id": "VARCHAR(120)", "operation": "VARCHAR(120)",
+        "task_id": "VARCHAR(120)", "step_id": "VARCHAR(120)", "instrument_id": "VARCHAR(100)", "operation": "VARCHAR(120)",
         "parameters": "JSON", "destination": "TEXT", "output_files": "JSON", "error": "TEXT",
         "started_at": "DATETIME", "completed_at": "DATETIME", "updated_at": "DATETIME",
     },
