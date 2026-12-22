@@ -369,7 +369,7 @@ def _create_next_task(db: Session, exp: Experiment):
       'destination':destination,
       'created_at':utcnow().isoformat(),
     }
-    task=Task(task_id=task_id,step_id=step['step_id'],name=step['name'],task_type=step['operation'],operation=step['operation'],parameters=parameters,destination=destination,status='pending',machine_id=machine.id,experiment_id=exp.id)
+    task=Task(task_id=task_id,step_id=step['step_id'],name=step['name'],task_type=step['operation'],operation=step['operation'],parameters=parameters,destination=destination,status='pending',machine_id=machine.id,instrument_id=instrument_id,experiment_id=exp.id)
     db.add(task); db.flush(); _event(db,task,'issued','Task instruction published; awaiting station execution/sample confirmation.')
     _atomic_json(_instruction_file(task),instruction)
     exp.current_step_index=max(exp.current_step_index, next_index+1)
