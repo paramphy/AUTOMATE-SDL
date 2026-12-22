@@ -67,3 +67,23 @@ characterization:
     assert steps[0]["experiment_type"] == "raman"
     assert steps[0]["experiment_name"] == "raman"
     assert steps[0]["parameters"]["measurement_mode"] == "map"
+
+
+
+def test_task_records_instrument_identity():
+    from app.models import Task
+
+    task = Task(
+        task_id="task-test-instrument",
+        step_id="RAMAN",
+        name="Raman measurement",
+        instrument_id="RAMAN",
+    )
+
+    assert task.instrument_id == "RAMAN"
+
+
+def test_task_schema_compatibility_adds_instrument_identity():
+    from app.database.schema_compat import COLUMNS
+
+    assert COLUMNS["tasks"]["instrument_id"] == "VARCHAR(100)"

@@ -36,6 +36,7 @@ def _experiment_payload(exp: Experiment, db: Session):
             "operation": t.operation or t.task_type, "status": t.status,
             "machine_id": t.machine.machine_id if t.machine else None,
             "machine_name": t.machine.name if t.machine else None,
+            "instrument_id": t.instrument_id,
             "destination": t.destination,
             "error": t.error, "output_files": t.output_files,
             "created_at": t.created_at.isoformat() if t.created_at else None,

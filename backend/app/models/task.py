@@ -11,6 +11,9 @@ class Task(Base):
     task_type = Column(String(100), nullable=True)
     status = Column(String(30), nullable=False, default="queued")
     machine_id = Column(Integer, ForeignKey("machines.id"), nullable=True)
+    # Snapshot the instrument identity selected when this task is created.
+    # This lets the scheduler reserve individual instruments, not whole PCs.
+    instrument_id = Column(String(100), nullable=True, index=True)
     experiment_id = Column(Integer, ForeignKey("experiments.id"), nullable=True)
     operation = Column(String(120), nullable=True)
     parameters = Column(JSON, nullable=True)
