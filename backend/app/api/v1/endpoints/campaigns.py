@@ -89,7 +89,7 @@ def serialize_campaign(campaign: Campaign, db: Session):
                     "status": failed_task.status,
                 }
             current_detail = _experiment_payload(current_exp, db)
-    next_query = base_query.filter(Experiment.status.notin_(["completed", "skipped"]))
+    next_query = base_query.filter(Experiment.status.notin_(["completed", "skipped", "aborted"]))
     if current_exp is not None:
         next_query = next_query.filter(Experiment.campaign_order > current_exp.campaign_order)
     upcoming = [
@@ -112,6 +112,23 @@ def serialize_campaign(campaign: Campaign, db: Session):
         "counts": counts,
         "upcoming_experiments": upcoming,
     }
+
+def _set_campaign_pointer(db: Session, campaign: Campaign):
+    experiments = (
+        db.query(Experiment)
+        .filter(Experiment.campaign_id == campaign.id)
+        .order_by(Experiment.campaign_order)
+        .all()
+    )
+    current = next((exp for exp in experiments if exp.status == "needs_attention"), None)
+    if current is None:
+        current = next(
+            (exp for exp in experiments if exp.status not in ("completed", "skipped", "aborted")),
+            None,
+        )
+    campaign.current_experiment_id = current.experiment_id if current else None
+    return current
+
 
 class CampaignImport(BaseModel):
     campaign_id: str
@@ -263,104 +280,166 @@ def get_campaign(campaign_id: str, db: Session = Depends(get_db)):
 @router.post("/{campaign_id}/start")
 def start_campaign(campaign_id: str, db: Session = Depends(get_db)):
     campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
-    if not campaign: raise HTTPException(404, "Campaign not found.")
-    if campaign.status not in ("imported", "paused"): raise HTTPException(409, f"Cannot start campaign in state {campaign.status}.")
-    current = db.query(Experiment).filter(
-        Experiment.campaign_id == campaign.id,
-        Experiment.status.notin_(["completed", "skipped"])
-    ).order_by(Experiment.campaign_order).first()
-    if current is None:
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    if campaign.status not in ("imported", "paused"):
+        raise HTTPException(409, f"Cannot start campaign in state {campaign.status}.")
+
+    experiments = (
+        db.query(Experiment)
+        .filter(Experiment.campaign_id == campaign.id)
+        .order_by(Experiment.campaign_order)
+        .all()
+    )
+    unfinished = [exp for exp in experiments if exp.status not in ("completed", "skipped", "aborted")]
+    if not unfinished:
         campaign.status = "completed"
         campaign.current_experiment_id = None
     else:
         campaign.status = "running"
-        campaign.current_experiment_id = current.experiment_id
-        if current.status in ("queued", "ready", "planned", "paused"): current.status = "running"
+        for exp in unfinished:
+            if exp.status in ("queued", "ready", "planned", "paused"):
+                exp.status = "running"
+                exp.control_command = "run"
+        _set_campaign_pointer(db, campaign)
     db.commit()
     return serialize_campaign(campaign, db)
+
 
 @router.post("/{campaign_id}/pause")
 def pause_campaign(campaign_id: str, db: Session = Depends(get_db)):
     campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
-    if not campaign or campaign.status != "running": raise HTTPException(409, "Only a running campaign can be paused.")
+    if not campaign or campaign.status != "running":
+        raise HTTPException(409, "Only a running campaign can be paused.")
+    experiments = db.query(Experiment).filter_by(campaign_id=campaign.id).all()
+    for exp in experiments:
+        if exp.status == "running":
+            exp.status = "paused"
     campaign.status = "paused"
-    current = db.query(Experiment).filter_by(experiment_id=campaign.current_experiment_id).first()
-    if current and current.status == "running": current.status = "paused"
+    _set_campaign_pointer(db, campaign)
     db.commit()
     return serialize_campaign(campaign, db)
+
 
 @router.post("/{campaign_id}/resume")
 def resume_campaign(campaign_id: str, db: Session = Depends(get_db)):
     campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
-    if not campaign or campaign.status != "paused": raise HTTPException(409, "Only a paused campaign can be resumed.")
+    if not campaign or campaign.status != "paused":
+        raise HTTPException(409, "Only a paused campaign can be resumed.")
+    experiments = db.query(Experiment).filter_by(campaign_id=campaign.id).all()
+    for exp in experiments:
+        if exp.status == "paused":
+            exp.status = "running"
+            exp.control_command = "resume"
     campaign.status = "running"
-    current = db.query(Experiment).filter_by(experiment_id=campaign.current_experiment_id).first()
-    if current and current.status == "paused": current.status = "running"
+    _set_campaign_pointer(db, campaign)
     db.commit()
     return serialize_campaign(campaign, db)
+
 
 @router.post("/{campaign_id}/stop")
 def stop_campaign(campaign_id: str, db: Session = Depends(get_db)):
     campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
-    if not campaign: raise HTTPException(404, "Campaign not found.")
-    if campaign.status in ("completed", "stopped"): raise HTTPException(409, f"Campaign is already {campaign.status}.")
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    if campaign.status in ("completed", "stopped"):
+        raise HTTPException(409, f"Campaign is already {campaign.status}.")
     campaign.status = "stopped"
     campaign.stop_reason = "Stopped by operator."
-    current = db.query(Experiment).filter_by(experiment_id=campaign.current_experiment_id).first()
-    if current and current.status not in ("completed", "skipped"):
-        current.status = "aborted"
-        current.control_command = "abort"
+    experiments = db.query(Experiment).filter_by(campaign_id=campaign.id).all()
+    for exp in experiments:
+        if exp.status not in ("completed", "skipped", "aborted"):
+            exp.status = "aborted"
+            exp.control_command = "abort"
+    campaign.current_experiment_id = None
     db.commit()
     return serialize_campaign(campaign, db)
+
 
 @router.post("/{campaign_id}/experiments/{experiment_id}/retry")
 def retry_experiment(campaign_id: str, experiment_id: str, db: Session = Depends(get_db)):
     campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
-    exp = db.query(Experiment).filter_by(experiment_id=experiment_id, campaign_id=campaign.id if campaign else -1).first()
-    if not campaign or not exp or campaign.current_experiment_id != exp.experiment_id:
-        raise HTTPException(404, "Current campaign experiment not found.")
-    if campaign.status != "needs_attention" or exp.status != "needs_attention":
-        raise HTTPException(409, "Only the failed current experiment can be retried.")
+    exp = db.query(Experiment).filter_by(
+        experiment_id=experiment_id,
+        campaign_id=campaign.id if campaign else -1,
+    ).first()
+    if not campaign or not exp or exp.status != "needs_attention":
+        raise HTTPException(404, "Campaign experiment needing attention not found.")
+    if campaign.status != "needs_attention":
+        raise HTTPException(409, "The campaign must be awaiting operator attention before retrying.")
     failed_task = db.query(Task).filter(Task.experiment_id == exp.id).order_by(Task.id.desc()).first()
     if not failed_task or failed_task.status not in ("failed", "blocked", "cancelled"):
         raise HTTPException(409, "No failed task is available to retry.")
-    # Preserve the failed task exactly as reported. The orchestrator will issue a
-    # fresh task ID for the same workflow step, retaining both attempts in history.
-    db.add(TaskEvent(task_id=failed_task.id, event_type="retry_requested",
-                     message="Operator requested retry; a new task attempt will be issued."))
+
+    # A blocked attempt is explicitly abandoned when the operator requests a retry.
+    # Keep its history as a cancelled attempt so it no longer holds the instrument.
+    if failed_task.status == "blocked":
+        failed_task.status = "cancelled"
+    db.add(TaskEvent(
+        task_id=failed_task.id,
+        event_type="retry_requested",
+        message="Operator requested retry; a new task ID will be issued for the same workflow step.",
+    ))
     exp.retry_step_index = max(0, exp.current_step_index - 1)
     exp.status = "running"
+    for other in db.query(Experiment).filter_by(campaign_id=campaign.id).all():
+        if other.status == "paused":
+            other.status = "running"
+            other.control_command = "resume"
     campaign.status = "running"
+    campaign.current_experiment_id = exp.experiment_id
     db.commit()
     return serialize_campaign(campaign, db)
+
 
 @router.post("/{campaign_id}/experiments/{experiment_id}/skip")
 def skip_experiment(campaign_id: str, experiment_id: str, db: Session = Depends(get_db)):
     campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
-    exp = db.query(Experiment).filter_by(experiment_id=experiment_id, campaign_id=campaign.id if campaign else -1).first()
-    if not campaign or not exp or campaign.current_experiment_id != exp.experiment_id:
-        raise HTTPException(404, "Current campaign experiment not found.")
-    if campaign.status != "needs_attention" or exp.status != "needs_attention":
-        raise HTTPException(409, "Only the failed current experiment can be skipped.")
+    exp = db.query(Experiment).filter_by(
+        experiment_id=experiment_id,
+        campaign_id=campaign.id if campaign else -1,
+    ).first()
+    if not campaign or not exp or exp.status != "needs_attention":
+        raise HTTPException(404, "Campaign experiment needing attention not found.")
+    if campaign.status != "needs_attention":
+        raise HTTPException(409, "The campaign must be awaiting operator attention before skipping.")
     failed_task = db.query(Task).filter(Task.experiment_id == exp.id).order_by(Task.id.desc()).first()
     if failed_task:
-        db.add(TaskEvent(task_id=failed_task.id, event_type="experiment_skipped",
-                         message="Operator chose to skip this experiment and continue the campaign."))
+        if failed_task.status == "blocked":
+            failed_task.status = "cancelled"
+        db.add(TaskEvent(
+            task_id=failed_task.id,
+            event_type="experiment_skipped",
+            message="Operator chose to skip this experiment and continue the campaign.",
+        ))
     exp.status = "skipped"
-    next_exp = db.query(Experiment).filter(
-        Experiment.campaign_id == campaign.id,
-        Experiment.campaign_order > exp.campaign_order,
-        Experiment.status.notin_(["completed", "skipped"])
-    ).order_by(Experiment.campaign_order).first()
-    if next_exp:
-        campaign.current_experiment_id = next_exp.experiment_id
-        next_exp.status = "running"
-        campaign.status = "running"
+
+    remaining_failure = (
+        db.query(Experiment)
+        .filter(Experiment.campaign_id == campaign.id, Experiment.status == "needs_attention")
+        .first()
+    )
+    if remaining_failure is not None:
+        campaign.status = "needs_attention"
+        campaign.current_experiment_id = remaining_failure.experiment_id
     else:
-        campaign.current_experiment_id = None
-        campaign.status = "completed"
+        for other in db.query(Experiment).filter_by(campaign_id=campaign.id).all():
+            if other.status == "paused":
+                other.status = "running"
+                other.control_command = "resume"
+        unfinished = db.query(Experiment).filter(
+            Experiment.campaign_id == campaign.id,
+            Experiment.status.notin_(["completed", "skipped", "aborted"]),
+        ).first()
+        if unfinished is None:
+            campaign.status = "completed"
+            campaign.current_experiment_id = None
+        else:
+            campaign.status = "running"
+            _set_campaign_pointer(db, campaign)
     db.commit()
     return serialize_campaign(campaign, db)
+
 
 @router.get("/{campaign_id}/experiments")
 def campaign_experiments(campaign_id: str, offset: int = 0, limit: int = 10, db: Session = Depends(get_db)):

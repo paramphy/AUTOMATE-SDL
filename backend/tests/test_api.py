@@ -291,3 +291,165 @@ characterization: []
     finally:
         db.close()
         engine.dispose()
+
+
+
+def test_campaign_controls_apply_to_every_unfinished_experiment():
+    from app.models import Campaign, Experiment
+    from app.api.v1.endpoints.campaigns import (
+        start_campaign,
+        pause_campaign,
+        resume_campaign,
+        stop_campaign,
+    )
+
+    engine, db = _reservation_test_session()
+    try:
+        campaign = Campaign(
+            campaign_id="CAMPAIGN_PARALLEL",
+            name="Parallel campaign",
+            status="imported",
+        )
+        db.add(campaign)
+        db.flush()
+        experiments = [
+            Experiment(
+                experiment_id=f"EXP_PARALLEL_{index}",
+                name=f"Experiment {index}",
+                campaign_id=campaign.id,
+                campaign_order=index,
+                status="queued",
+                source_yaml="",
+            )
+            for index in (1, 2, 3)
+        ]
+        db.add_all(experiments)
+        db.commit()
+
+        start_campaign(campaign.campaign_id, db)
+        assert [exp.status for exp in experiments] == ["running", "running", "running"]
+
+        pause_campaign(campaign.campaign_id, db)
+        assert [exp.status for exp in experiments] == ["paused", "paused", "paused"]
+
+        resume_campaign(campaign.campaign_id, db)
+        assert [exp.status for exp in experiments] == ["running", "running", "running"]
+
+        stop_campaign(campaign.campaign_id, db)
+        assert [exp.status for exp in experiments] == ["aborted", "aborted", "aborted"]
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_campaign_scheduler_pipelines_experiments_across_instruments(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.database.session import Base
+    from app.models import Campaign, Experiment, Task
+    from app import services_orchestration as orchestration
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)()
+
+    config = {
+        "routes": {
+            "sputtering": "DEPOSITION-PC",
+            "raman": "RAMAN-PC",
+        },
+        "operations": {
+            "sputtering": "sputtering",
+            "raman": "raman",
+        },
+        "stations": {
+            "DEPOSITION-PC": {"instruments": ["SPUTTERING"]},
+            "RAMAN-PC": {"instruments": ["RAMAN"]},
+        },
+        "settings": {"demo_mode_enabled": False},
+    }
+    monkeypatch.setattr(orchestration, "load_config", lambda: config)
+    monkeypatch.setattr(orchestration, "_refresh_demo_heartbeats", lambda: None)
+    monkeypatch.setattr(orchestration, "_apply_heartbeat", lambda session: None)
+    monkeypatch.setattr(orchestration, "_sync_task_status", lambda session, task: False)
+    monkeypatch.setattr(orchestration, "SessionLocal", lambda: db)
+    published = []
+    monkeypatch.setattr(
+        orchestration,
+        "_atomic_json",
+        lambda path, payload: published.append((path, payload)),
+    )
+
+    source_template = """
+experiment_id: {experiment_id}
+description: Scheduler pipeline test
+materials: {{}}
+synthesis:
+  deposition:
+    enabled: true
+    method: sputtering
+  post_processing:
+    enabled: false
+characterization:
+  - technique: raman
+    enabled: true"""
+    try:
+        campaign = Campaign(
+            campaign_id="CAMPAIGN_PIPELINE",
+            name="Scheduler pipeline",
+            status="running",
+            current_experiment_id="EXP_PIPELINE_1",
+        )
+        db.add(campaign)
+        db.flush()
+        experiments = [
+            Experiment(
+                experiment_id=f"EXP_PIPELINE_{index}",
+                source_experiment_id=f"EXP_{index}",
+                name=f"Experiment {index}",
+                campaign_id=campaign.id,
+                campaign_order=index,
+                status="running",
+                source_yaml=source_template.format(experiment_id=f"EXP_PIPELINE_{index}"),
+                current_step_index=0,
+            )
+            for index in (1, 2)
+        ]
+        db.add_all(experiments)
+        db.commit()
+
+        # First tick: both experiments want SPUTTERING, so only the first may claim it.
+        orchestration.orchestration_tick()
+        tasks = db.query(Task).order_by(Task.id).all()
+        assert len(tasks) == 1
+        assert tasks[0].instrument_id == "SPUTTERING"
+        assert tasks[0].experiment_id == experiments[0].id
+        assert experiments[0].current_step_index == 1
+        assert experiments[1].current_step_index == 0
+
+        # Once EXP 1 finishes deposition, its Raman task and EXP 2 deposition
+        # can be issued in the same tick because they need different instruments.
+        tasks[0].status = "completed"
+        db.commit()
+        orchestration.orchestration_tick()
+
+        tasks = db.query(Task).order_by(Task.id).all()
+        issued = {
+            (task.experiment_id, task.instrument_id, task.step_id)
+            for task in tasks
+        }
+        refreshed_experiments = (
+            db.query(Experiment)
+            .filter(Experiment.campaign_id == campaign.id)
+            .order_by(Experiment.campaign_order)
+            .all()
+        )
+        assert len(tasks) == 3
+        assert (refreshed_experiments[0].id, "RAMAN", "RAMAN") in issued
+        assert (refreshed_experiments[1].id, "SPUTTERING", "DEPOSITION") in issued
+        assert refreshed_experiments[0].current_step_index == 2
+        assert refreshed_experiments[1].current_step_index == 1
+        assert len(published) == 3
+    finally:
+        db.close()
+        engine.dispose()
