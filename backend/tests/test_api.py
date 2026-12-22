@@ -438,11 +438,17 @@ characterization:
             (task.experiment_id, task.instrument_id, task.step_id)
             for task in tasks
         }
+        refreshed_experiments = (
+            db.query(Experiment)
+            .filter(Experiment.campaign_id == campaign.id)
+            .order_by(Experiment.campaign_order)
+            .all()
+        )
         assert len(tasks) == 3
-        assert (experiments[0].id, "RAMAN", "RAMAN") in issued
-        assert (experiments[1].id, "SPUTTERING", "DEPOSITION") in issued
-        assert experiments[0].current_step_index == 2
-        assert experiments[1].current_step_index == 1
+        assert (refreshed_experiments[0].id, "RAMAN", "RAMAN") in issued
+        assert (refreshed_experiments[1].id, "SPUTTERING", "DEPOSITION") in issued
+        assert refreshed_experiments[0].current_step_index == 2
+        assert refreshed_experiments[1].current_step_index == 1
         assert len(published) == 3
     finally:
         db.close()
