@@ -49,7 +49,13 @@ def _instrument_is_available(db: Session, instrument_id: str | None, machine_id:
         active_id = _normal(str(active.instrument_id)) if active.instrument_id else None
         if requested_id and active_id and active_id == requested_id:
             return False
-        if active.machine_id == machine_id and (active_id is None or requested_id is None):
+        # A legacy task with no instrument identity reserves its whole machine.
+        # If even its machine is unknown, fail closed and treat it as global.
+        if active_id is None and (active.machine_id is None or active.machine_id == machine_id):
+            return False
+        # If the requested instrument cannot be resolved, reserve the target
+        # machine rather than allowing an unsafe concurrent operation.
+        if requested_id is None and active.machine_id == machine_id:
             return False
 
     return True
