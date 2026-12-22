@@ -333,6 +333,10 @@ def _sync_task_status(db: Session, task: Task):
     # "state" (legacy/future protocol) and "status" to keep the file contract compatible.
     state=str(data.get('state') or data.get('status') or '').strip().lower()
     if state not in {'pending','waiting_for_operator','running','blocked','completed','failed','cancelled'}: return False
+    # A task attempt is immutable once terminal. This prevents a stale status
+    # file from resurrecting an attempt after the operator has retried or skipped it.
+    if task.status in {'completed', 'failed', 'cancelled'} and state != task.status:
+        return False
     changed=state != task.status
     if changed:
         old=task.status; task.status=state; _event(db,task,f'{old}_to_{state}',data.get('detail') or data.get('message'))
@@ -419,6 +423,42 @@ def _refresh_demo_heartbeats():
     _atomic_json(hb/'machines'/'DEMO-PC.json', {'timestamp': now, 'alive': True})
     _atomic_json(hb/'instruments'/'DEMO-INSTRUMENT.json', {'timestamp': now, 'alive': True})
 
+def _select_campaign_current(campaign: Campaign, ordered: list[Experiment]):
+    """Keep the legacy current-experiment pointer useful with multiple active experiments.
+
+    A failed experiment takes priority so the existing campaign failure panel and
+    retry/skip actions continue to refer to the experiment needing operator input.
+    Otherwise, point to the earliest unfinished experiment.
+    """
+    current = next((exp for exp in ordered if exp.status == 'needs_attention'), None)
+    if current is None:
+        current = next(
+            (exp for exp in ordered if exp.status not in ('completed', 'skipped', 'aborted')),
+            None,
+        )
+    campaign.current_experiment_id = current.experiment_id if current else None
+    return current
+
+
+def _campaign_failed_experiment(db: Session, ordered: list[Experiment]):
+    """Return and mark the first experiment whose latest task needs intervention."""
+    for exp in ordered:
+        if exp.status == 'needs_attention':
+            return exp
+        if exp.status not in ('running', 'paused') or exp.retry_step_index is not None:
+            continue
+        latest = (
+            db.query(Task)
+            .filter(Task.experiment_id == exp.id)
+            .order_by(Task.id.desc())
+            .first()
+        )
+        if latest and latest.status in ('failed', 'blocked', 'cancelled'):
+            exp.status = 'needs_attention'
+            return exp
+    return None
+
+
 def orchestration_tick():
     _refresh_demo_heartbeats()
     db=SessionLocal()
@@ -426,49 +466,51 @@ def orchestration_tick():
         _sync_station_registry(db)
         _apply_heartbeat(db)
         tasks=db.query(Task).all()
-        for task in tasks: _sync_task_status(db,task)
+        for task in tasks:
+            _sync_task_status(db, task)
+
         campaigns = db.query(Campaign).filter(Campaign.status.in_(['running', 'paused'])).all()
         campaign_experiment_ids = set()
         for campaign in campaigns:
-            ordered = db.query(Experiment).filter(Experiment.campaign_id == campaign.id).order_by(Experiment.campaign_order).all()
+            ordered = (
+                db.query(Experiment)
+                .filter(Experiment.campaign_id == campaign.id)
+                .order_by(Experiment.campaign_order)
+                .all()
+            )
             campaign_experiment_ids.update(item.id for item in ordered)
-            current = next((item for item in ordered if item.experiment_id == campaign.current_experiment_id), None)
-            if current is None:
-                current = next((item for item in ordered if item.status not in ('completed', 'skipped')), None)
-                if current is None:
-                    campaign.status = 'completed'
-                    campaign.current_experiment_id = None
-                    continue
-                campaign.current_experiment_id = current.experiment_id
-                if current.status in ('queued', 'ready', 'planned'):
-                    current.status = 'running'
-            # Paused campaigns still monitor their active station task. A failure
-            # must become visible immediately, but no new task may be issued.
+
+            # A paused campaign continues monitoring already-issued station tasks,
+            # but never issues the next workflow step.
             if campaign.status == 'paused':
-                exp_tasks = db.query(Task).filter(Task.experiment_id == current.id).order_by(Task.id).all()
-                latest = exp_tasks[-1] if exp_tasks else None
-                if latest and latest.status in ('failed', 'blocked', 'cancelled'):
-                    current.status = 'needs_attention'
+                failed = _campaign_failed_experiment(db, ordered)
+                if failed is not None:
                     campaign.status = 'needs_attention'
+                _select_campaign_current(campaign, ordered)
                 continue
-            if current.status == 'running':
-                exp_tasks = db.query(Task).filter(Task.experiment_id == current.id).order_by(Task.id).all()
-                latest = exp_tasks[-1] if exp_tasks else None
-                if latest and latest.status in ('failed', 'blocked', 'cancelled') and current.retry_step_index is None:
-                    current.status = 'needs_attention'
-                    campaign.status = 'needs_attention'
-                else:
-                    _create_next_task(db, current)
-                    if current.status == 'completed':
-                        next_exp = next((item for item in ordered if item.campaign_order > current.campaign_order and item.status not in ('completed', 'skipped')), None)
-                        if next_exp is None:
-                            campaign.status = 'completed'
-                            campaign.current_experiment_id = None
-                        else:
-                            campaign.current_experiment_id = next_exp.experiment_id
-                            next_exp.status = 'running'
-            elif current.status == 'needs_attention':
+
+            # Preserve the campaign's conservative failure policy: detect a task
+            # failure before issuing any new work for any experiment in this campaign.
+            failed = _campaign_failed_experiment(db, ordered)
+            if failed is not None:
                 campaign.status = 'needs_attention'
+                campaign.current_experiment_id = failed.experiment_id
+                continue
+
+            # Each experiment advances independently but sequentially. The shared
+            # instrument reservation guard decides which next steps can be issued.
+            for exp in ordered:
+                if exp.status in ('queued', 'ready', 'planned'):
+                    exp.status = 'running'
+                if exp.status == 'running':
+                    _create_next_task(db, exp)
+
+            if all(exp.status in ('completed', 'skipped') for exp in ordered):
+                campaign.status = 'completed'
+                campaign.current_experiment_id = None
+            else:
+                _select_campaign_current(campaign, ordered)
+
         for exp in db.query(Experiment).all():
             if exp.campaign_id is not None or exp.id in campaign_experiment_ids:
                 continue
@@ -482,7 +524,8 @@ def orchestration_tick():
         db.commit()
     except Exception:
         db.rollback(); raise
-    finally: db.close()
+    finally:
+        db.close()
 
 def start_monitor():
     import asyncio, logging
