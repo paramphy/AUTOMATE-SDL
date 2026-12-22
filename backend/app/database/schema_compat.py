@@ -31,6 +31,7 @@ def ensure_schema():
                 if name not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}"))
         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_tasks_task_id ON tasks (task_id)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_tasks_instrument_id ON tasks (instrument_id)"))
         conn.execute(text("CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"))
         current = conn.execute(text("SELECT version_num FROM alembic_version")).fetchone()
         if current is None:
