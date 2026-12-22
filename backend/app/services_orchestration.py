@@ -26,6 +26,34 @@ def _station_dirs():
 def _normal(s: str) -> str:
     return ''.join(c.lower() if c.isalnum() else '_' for c in s).strip('_')
 
+
+ACTIVE_TASK_STATUSES = ('pending', 'waiting_for_operator', 'running', 'blocked')
+
+
+def _instrument_is_available(db: Session, instrument_id: str | None, machine_id: int) -> bool:
+    """Return whether a physical instrument can accept another task.
+
+    An issued task reserves its instrument while it is pending, awaiting an
+    operator, running, or blocked. Completed, failed, and cancelled tasks no
+    longer hold the reservation.
+
+    Older task records may not contain instrument_id. Such a task conservatively
+    reserves every instrument on its machine until its status becomes terminal.
+    An unresolved instrument assignment is treated the same way: it may run only
+    when the target machine has no other active task.
+    """
+    requested_id = _normal(str(instrument_id)) if instrument_id else None
+    active_tasks = db.query(Task).filter(Task.status.in_(ACTIVE_TASK_STATUSES)).all()
+
+    for active in active_tasks:
+        active_id = _normal(str(active.instrument_id)) if active.instrument_id else None
+        if requested_id and active_id and active_id == requested_id:
+            return False
+        if active.machine_id == machine_id and (active_id is None or requested_id is None):
+            return False
+
+    return True
+
 def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
     cfg=load_config(); routes=cfg.get('routes', {}); operation_names=cfg.get('operations', {}); steps=[]; materials=doc.get('materials', {})
     synthesis=doc.get('synthesis', {})
@@ -346,6 +374,10 @@ def _create_next_task(db: Session, exp: Experiment):
             instrument_id = matching[0]
         elif len(configured_ids) == 1:
             instrument_id = configured_ids[0]
+    # Task creation is the reservation: pending tasks occupy the instrument
+    # immediately, including while the station waits for operator confirmation.
+    if not _instrument_is_available(db, instrument_id, machine.id):
+        return
     parameters = dict(step.get('parameters') or {})
     if str(step.get('operation') or '').lower() != 'camera.capture':
         parameters.setdefault('output_path', destination)
