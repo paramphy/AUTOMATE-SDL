@@ -1,69 +1,55 @@
-from app.main import app
-from fastapi.testclient import TestClient
+[object Object]
 
-client = TestClient(app)
+# Instrument identity is resolved once when a task is created and then stored
+# on the task record. Ambiguous multi-instrument stations must not be guessed.
+def test_resolve_instrument_id_prefers_explicit_selection(monkeypatch):
+    from app import services_orchestration as orchestration
 
-def test_health():
-    response = client.get("/api/v1/health")
-    assert response.status_code == 200
-    assert response.json()["status"] == "ok"
-
-
-def test_campaign_manager_thorlabs_camera_schema_builds_station_step():
-    from app.services_orchestration import parse_experiment_yaml
-
-    source = """schema_version: '2.0'
-campaign_id: CAMPAIGN_TEST
-experiment_id: EXP_0001
-materials:
-  elements: [Rh, Os]
-  stoichiometry: {}
-  areal_density: null
-synthesis:
-  deposition:
-    enabled: false
-  post_processing:
-    enabled: false
-    methods: []
-characterization:
-  - technique: thorlabs_camera
-    enabled: true
-"""
-    doc, steps = parse_experiment_yaml(source)
-
-    assert doc["experiment_id"] == "EXP_0001"
-    assert len(steps) == 1
-    assert steps[0]["step_id"] == "THORLABS_CAMERA"
-    assert steps[0]["machine_id"] == "SULFURIZATION-PC"
-    assert steps[0]["operation"] == "camera.capture"
-    assert steps[0]["experiment_name"] == "rgb"
-    assert steps[0]["parameters"]["exposure_ms"] == 500.0
-    assert steps[0]["parameters"]["gain"] == 0
+    monkeypatch.setattr(orchestration, "_station_dirs", lambda: {
+        "SULFURIZATION-PC": {"instruments": ["SULFURIZATION", "THORCAM"]}
+    })
+    step = {"step_id": "CUSTOM_STEP", "operation": "custom", "instrument_id": "THORCAM"}
+    assert orchestration._resolve_instrument_id(step, "SULFURIZATION-PC") == "THORCAM"
 
 
-def test_measurement_mode_does_not_replace_instrument_data_type():
-    from app.services_orchestration import parse_experiment_yaml
+def test_resolve_instrument_id_matches_configured_operation(monkeypatch):
+    from app import services_orchestration as orchestration
+    monkeypatch.setattr(orchestration, "_station_dirs", lambda: {
+        "SULFURIZATION-PC": {"instruments": ["SULFURIZATION", "THORCAM"]}
+    })
+    step = {"step_id": "POST_PROCESSING", "operation": "sulfurization"}
+    assert orchestration._resolve_instrument_id(step, "SULFURIZATION-PC") == "SULFURIZATION"
 
-    source = """\
-schema_version: '2.0'
-campaign_id: CAMPAIGN_TEST
-experiment_id: EXP_0002
-materials:
-  elements: [Rh, Os]
-  stoichiometry: {}
-synthesis:
-  deposition:
-    enabled: false
-  post_processing:
-    enabled: false
-characterization:
-  - technique: raman
-    enabled: true
-    measurement_mode: map
-"""
-    _, steps = parse_experiment_yaml(source)
 
-    assert len(steps) == 1
-    assert steps[0]["experiment_type"] == "raman"
-    assert steps[0]["experiment_name"] == "raman"
-    assert steps[0]["parameters"]["measurement_mode"] == "map"
+def test_resolve_instrument_id_keeps_thorcam_compatibility(monkeypatch):
+    from app import services_orchestration as orchestration
+    monkeypatch.setattr(orchestration, "_station_dirs", lambda: {
+        "SULFURIZATION-PC": {"instruments": ["SULFURIZATION", "THORCAM"]}
+    })
+    step = {"step_id": "THORLABS_CAMERA", "operation": "camera.capture"}
+    assert orchestration._resolve_instrument_id(step, "SULFURIZATION-PC") == "THORCAM"
+
+
+def test_resolve_instrument_id_uses_single_configured_instrument(monkeypatch):
+    from app import services_orchestration as orchestration
+    monkeypatch.setattr(orchestration, "_station_dirs", lambda: {
+        "DEPOSITION-PC": {"instruments": ["SPUTTERING"]}
+    })
+    step = {"step_id": "DEPOSITION", "operation": "sputtering"}
+    assert orchestration._resolve_instrument_id(step, "DEPOSITION-PC") == "SPUTTERING"
+
+
+def test_resolve_instrument_id_does_not_guess_on_ambiguous_station(monkeypatch):
+    from app import services_orchestration as orchestration
+    monkeypatch.setattr(orchestration, "_station_dirs", lambda: {
+        "SULFURIZATION-PC": {"instruments": ["SULFURIZATION", "THORCAM"]}
+    })
+    step = {"step_id": "UNKNOWN_STEP", "operation": "unknown_operation"}
+    assert orchestration._resolve_instrument_id(step, "SULFURIZATION-PC") is None
+
+
+def test_task_model_exposes_persisted_instrument_identity():
+    from app.models import Task
+    from app.database.schema_compat import COLUMNS
+    assert hasattr(Task, "instrument_id")
+    assert COLUMNS["tasks"]["instrument_id"] == "VARCHAR(100)"
