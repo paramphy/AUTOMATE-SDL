@@ -28,7 +28,7 @@ def serialize(e: Experiment, db: Session):
             "id": t.id, "task_id": t.task_id, "step_id": t.step_id, "name": t.name,
             "operation": t.operation or t.task_type, "status": t.status,
             "machine_id": t.machine.machine_id if t.machine else None,
-            "machine_name": t.machine.name if t.machine else None, "destination": t.destination,
+            "machine_name": t.machine.name if t.machine else None, "instrument_id": t.instrument_id, "destination": t.destination,
             "output_files": t.output_files, "error": t.error,
             "created_at": t.created_at.isoformat() if t.created_at else None,
             "started_at": t.started_at.isoformat() if t.started_at else None,
