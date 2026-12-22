@@ -207,7 +207,7 @@ def test_pending_and_blocked_tasks_also_reserve_instrument():
     try:
         machine = _add_reservation_test_machine(db)
         for status in ("pending", "waiting_for_operator", "running", "blocked"):
-            db.query(__import__("app.models", fromlist=["Task"]).Task).delete()
+            db.query(Task).delete()
             _add_reservation_test_task(db, machine.id, "RAMAN", status, f"task-{status}")
             assert not _instrument_is_available(db, "RAMAN", machine.id)
     finally:
