@@ -185,12 +185,13 @@ def test_active_task_on_another_machine_still_reserves_the_same_instrument():
 
 def test_terminal_task_states_release_instrument_reservation():
     from app.services_orchestration import _instrument_is_available
+    from app.models import Task
 
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db)
         for status in ("completed", "failed", "cancelled"):
-            db.query(__import__("app.models", fromlist=["Task"]).Task).delete()
+            db.query(Task).delete()
             _add_reservation_test_task(db, machine.id, "RAMAN", status, f"task-{status}")
             assert _instrument_is_available(db, "RAMAN", machine.id)
     finally:
@@ -200,6 +201,7 @@ def test_terminal_task_states_release_instrument_reservation():
 
 def test_pending_and_blocked_tasks_also_reserve_instrument():
     from app.services_orchestration import _instrument_is_available
+    from app.models import Task
 
     engine, db = _reservation_test_session()
     try:
@@ -222,6 +224,70 @@ def test_unresolved_instrument_reserves_machine_while_task_is_active():
         _add_reservation_test_task(db, machine.id, "RAMAN", "running", "task-known-instrument")
 
         assert not _instrument_is_available(db, None, machine.id)
+    finally:
+        db.close()
+        engine.dispose()
+
+
+
+def test_unidentified_legacy_task_without_machine_id_fails_closed():
+    from app.models import Task
+    from app.services_orchestration import _instrument_is_available
+
+    engine, db = _reservation_test_session()
+    try:
+        machine = _add_reservation_test_machine(db)
+        _add_reservation_test_task(db, None, None, "running", "legacy-unmapped-task")
+
+        assert not _instrument_is_available(db, "RAMAN", machine.id)
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_create_next_task_waits_when_instrument_is_reserved(monkeypatch):
+    from app import services_orchestration as orchestration
+    from app.models import Experiment, Task
+
+    engine, db = _reservation_test_session()
+    try:
+        machine = _add_reservation_test_machine(db, "DEPOSITION-PC")
+        _add_reservation_test_task(db, machine.id, "SPUTTERING", "running", "task-exp-1-deposition")
+
+        source_yaml = """\
+experiment_id: EXP_0002
+description: Reservation test
+materials: {}
+synthesis:
+  deposition:
+    enabled: true
+    method: sputtering
+  post_processing:
+    enabled: false
+characterization: []
+"""
+        experiment = Experiment(
+            experiment_id="EXP_0002",
+            name="EXP_0002",
+            status="running",
+            source_yaml=source_yaml,
+            current_step_index=0,
+        )
+        db.add(experiment)
+        db.flush()
+
+        published_instructions = []
+        monkeypatch.setattr(
+            orchestration,
+            "_atomic_json",
+            lambda path, payload: published_instructions.append((path, payload)),
+        )
+
+        orchestration._create_next_task(db, experiment)
+
+        assert db.query(Task).filter(Task.experiment_id == experiment.id).count() == 0
+        assert experiment.current_step_index == 0
+        assert published_instructions == []
     finally:
         db.close()
         engine.dispose()
