@@ -650,12 +650,21 @@ def orchestration_tick():
             # Each experiment advances independently but sequentially. The shared
             # instrument reservation guard decides which next steps can be issued.
             for exp in ordered:
+                # Stop issuing new campaign tasks immediately when a task/output
+                # conflict requests operator attention. Tasks already issued to
+                # stations remain untouched and continue to be monitored above.
+                if campaign.status != 'running':
+                    break
                 if exp.status in ('queued', 'ready', 'planned'):
                     exp.status = 'running'
                 if exp.status == 'running':
                     _create_next_task(db, exp)
+                if campaign.status == 'needs_attention':
+                    break
 
-            if all(exp.status in ('completed', 'skipped') for exp in ordered):
+            if campaign.status == 'needs_attention':
+                _select_campaign_current(campaign, ordered)
+            elif all(exp.status in ('completed', 'skipped', 'aborted') for exp in ordered):
                 campaign.status = 'completed'
                 campaign.current_experiment_id = None
             else:
