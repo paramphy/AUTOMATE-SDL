@@ -108,10 +108,30 @@ def safe_folder_name(value: str, field_name: str) -> str:
 
 
 def experiment_output_paths(task: dict[str, Any]) -> tuple[Path, Path, Path]:
-    """Common layout: data/EXP_ID/EXP_ID_name/ with files stored directly inside."""
-    experiment_id = safe_folder_name(task.get("experiment_id"), "experiment_id")
-    experiment_name = safe_folder_name(task.get("experiment_name"), "experiment_name")
-    experiment_root = SHARED_FOLDER / "data" / experiment_id / f"{experiment_id}_{experiment_name}"
+    """Resolve the orchestrator-selected output destination under the shared root.
+
+    The destination is authoritative for campaign reruns: the runtime experiment
+    ID can be new while the operator deliberately reuses a previous data folder.
+    """
+    destination = task.get("destination")
+    if not destination:
+        parameters = task.get("parameters") or {}
+        destination = parameters.get("output_path")
+
+    if destination:
+        relative = Path(str(destination))
+        if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
+            raise ValueError(f"Unsafe relative task destination: {destination!r}")
+        shared_root = SHARED_FOLDER.resolve()
+        experiment_root = (SHARED_FOLDER / relative).resolve()
+        if experiment_root == shared_root or shared_root not in experiment_root.parents:
+            raise ValueError(f"Task destination escapes shared folder: {destination!r}")
+    else:
+        # Backward-compatible fallback for older instructions without destination.
+        experiment_id = safe_folder_name(task.get("experiment_id"), "experiment_id")
+        experiment_name = safe_folder_name(task.get("experiment_name"), "experiment_name")
+        experiment_root = SHARED_FOLDER / "data" / experiment_id / f"{experiment_id}_{experiment_name}"
+
     experiment_root.mkdir(parents=True, exist_ok=True)
     # Return the same directory for data and metadata: no nested folders.
     return experiment_root, experiment_root, experiment_root
