@@ -456,7 +456,7 @@ export default function App(){
         <small>When reusing data, the previous run's experiment folders are moved to timestamp/run-specific backup folders. Replacement is blocked while older station tasks are active.</small>
        </section>
        {selected&&<section className="panel selected-campaign">
-        <div className="campaign-card-head"><div><small>Selected campaign</small><h3>{selected.name}</h3><small>{selected.campaign_id}</small></div><Pill value={niceStatus(selected.status)}/></div>
+        <div className="campaign-card-head"><div><small>Selected campaign</small><h3>{selected.name}</h3><small>{selected.source_campaign_id||selected.campaign_id} · Run {selected.run_number||1} · {selected.campaign_id}</small></div><Pill value={niceStatus(selected.status)}/></div>
         <div className="campaign-stats">
          <div><b>{selected.counts.total}</b><small>Total</small></div><div><b>{selected.counts.completed}</b><small>Completed</small></div><div><b>{selected.counts.running}</b><small>Running</small></div><div><b>{selected.counts.remaining}</b><small>Remaining</small></div>
         </div>
