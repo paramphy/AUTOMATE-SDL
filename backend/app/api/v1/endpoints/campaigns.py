@@ -703,10 +703,15 @@ def resolve_campaign_output_conflict(
         exp.control_command = "stop"
         _event(db, task, "output_conflict_stopped", "Operator stopped this experiment instead of replacing its existing output.")
 
-    remaining_attention = (
-        db.query(Experiment)
-        .filter(Experiment.campaign_id == campaign.id, Experiment.status == "needs_attention")
-        .first()
+    remaining_attention = next(
+        (
+            other
+            for other in db.query(Experiment).filter(
+                Experiment.campaign_id == campaign.id
+            ).all()
+            if other.id != exp.id and other.status == "needs_attention"
+        ),
+        None,
     )
     if remaining_attention is not None:
         campaign.status = "needs_attention"
