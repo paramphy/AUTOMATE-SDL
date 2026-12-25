@@ -568,6 +568,10 @@ def test_import_descriptive_campaign_and_experiment_paths_without_changing_runti
         descriptive_layout=True,
     )
     monkeypatch.setattr(campaign_api, "_campaign_root", lambda: tmp_path)
+    monkeypatch.setattr(campaign_api, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(campaign_api, "OUTPUT_DIRECTORY", "data")
+    monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(orchestration, "OUTPUT_DIRECTORY", "data")
     monkeypatch.setattr(
         orchestration, "load_config", lambda: _campaign_import_test_config()
     )
@@ -642,6 +646,7 @@ def test_campaign_folder_discovery_exposes_folder_name_and_stable_campaign_id(
                 "campaign_id": campaign_id,
                 "campaign_name": campaign_name,
                 "is_imported": False,
+                "imported_runs": 0,
             }
         ]
     finally:
