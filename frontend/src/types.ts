@@ -7,12 +7,12 @@ export type PaginatedExperiments = {total:number;offset:number;limit:number;expe
 export type CampaignExperiment = {experiment_id:string;source_experiment_id?:string|null;name:string;status:string;campaign_order:number}
 export type CampaignFailure = {experiment_id:string;source_experiment_id?:string|null;experiment_name?:string|null;task_id:string;step_id?:string|null;task_name:string;error?:string|null;kind?:'task_failure'|'output_conflict';destination?:string|null;status:string}
 export type Campaign = {
-  id:number;campaign_id:string;name:string;description?:string|null;status:string;
+  id:number;campaign_id:string;source_campaign_id?:string|null;run_number?:number;name:string;description?:string|null;status:string;
   current_experiment_id?:string|null;current_experiment?:CampaignExperiment|null;current_experiment_detail?:Experiment|null;
   failure_policy:string;stop_reason?:string|null;created_at?:string|null;
   counts:{total:number;completed:number;running:number;failed:number;skipped:number;stopped?:number;remaining:number};
   upcoming_experiments?:CampaignExperiment[];current_failure?:CampaignFailure|null;
 }
 export type CampaignExperimentsPage = {total:number;offset:number;limit:number;experiments:CampaignExperiment[]}
-export type CampaignFolder = {folder_name:string;campaign_id:string;campaign_name:string;is_imported:boolean}
+export type CampaignFolder = {folder_name:string;campaign_id:string;campaign_name:string;is_imported:boolean;imported_runs:number}
 export type Health = {status:string;timestamp?:string}

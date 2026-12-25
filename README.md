@@ -2,7 +2,7 @@
 
 **Version 0.5.0**
 
-AUTOMATE SDL combines the Campaign Manager integration, Control Center dashboard, sequential campaign orchestration, and independently deployed station agents. The Control Center and orchestrator use SQLite and a shared-folder instruction/status protocol; station agents do not connect to the backend API or database.
+AUTOMATE SDL combines the Campaign Manager integration, Control Center dashboard, instrument-aware campaign scheduling, and independently deployed station agents. The Control Center and orchestrator use SQLite and a shared-folder instruction/status protocol; station agents do not connect to the backend API or database.
 
 The application is configured through `backend/config/orchestration_config.yaml`. No environment variables are required for normal setup.
 
@@ -24,9 +24,9 @@ SDL Plans/
         └── ...
 ```
 
-Open **Campaigns** in AUTOMATE SDL, select an eligible folder from the campaign-folder dropdown, and choose **Import campaign**. The dropdown lists valid campaign folders found under `paths.campaigns_root`; already imported folders are marked and cannot be selected again. The backend reads the campaign master and imports every experiment listed in `experiments/generation_manifest.yaml`, in manifest order. It validates the referenced setup files and their IDs before saving any campaign records. Import does not regenerate experiments or modify the Campaign Manager files.
+Open **Campaigns** in AUTOMATE SDL, select any valid folder from the campaign-folder dropdown, and choose **Import / re-import**. Previously imported folders remain selectable. Every import creates a new execution record with a distinct campaign run ID; the original Campaign Manager campaign ID is retained as `source_campaign_id`, and the run number is displayed in the Control Center. The backend reads the campaign master and imports every experiment listed in `experiments/generation_manifest.yaml`, in manifest order. It validates the referenced setup files and their IDs before saving any campaign records. Import does not regenerate experiments or modify the Campaign Manager files.\n\nFor every import, select an **Experimental data handling** policy:\n\n- **Create a new data folder**: allocate new campaign-scoped runtime experiment IDs and new output roots. Previous run data remains untouched.\n- **Reuse latest data folder**: allocate new runtime IDs but reuse the latest run's experiment data roots. Before reuse, each existing experiment data root is moved to a sibling backup named with the new run number and a unique token. No previous files are deleted. This option is refused while any previous run still has a pending, operator-waiting, running, or blocked station task.\n\nThe first import keeps the source campaign ID as its execution campaign ID for compatibility. Subsequent imports get distinct execution campaign IDs, while station instructions keep the original source campaign ID and include a separate `campaign_run_id`.
 
-Campaigns are the unit of submission; experiments are the unit of execution; instrument tasks are the unit of station work. Starting a campaign runs one experiment at a time. Only after all steps in the current experiment finish successfully does the orchestrator advance to the next experiment. The dashboard shows campaign-level status and progress together with instrument health. Experiment-specific workflow details remain on the Campaigns and Experiments pages.
+Campaigns are the unit of submission; experiments are the unit of execution; instrument tasks are the unit of station work. Steps within each experiment run sequentially. Different experiments in a campaign may progress concurrently when their next tasks require available, independently reserved instruments. A failed, blocked, or cancelled task pauses further campaign scheduling and requires an operator decision. The dashboard shows campaign-level status and progress together with instrument health. Experiment-specific workflow details remain on the Campaigns and Experiments pages.
 
 If a station reports a failed, blocked, or cancelled task, campaign progression stops and the campaign is marked as needing attention. The failed experiment and error details are shown on the Campaigns page. The operator can:
 
@@ -34,7 +34,7 @@ If a station reports a failed, blocked, or cancelled task, campaign progression 
 - **Skip experiment**: mark the failed experiment as skipped and proceed to the next manifest entry.
 - **Stop campaign**: stop issuing new tasks for the campaign. Already-issued station tasks are not remotely interrupted.
 
-Pause prevents new task issuance but does not interrupt tasks already issued to stations. The orchestrator continues monitoring their status while paused; a failure is still surfaced to the dashboard. Resume continues the queue. Stopping a campaign is terminal.
+Pause prevents new task issuance but does not interrupt tasks already issued to stations. The orchestrator continues monitoring their status while paused; a failure is still surfaced to the dashboard. Resume continues the queue. **Stop** preserves progress and task history and does not remotely interrupt already-issued station tasks. A stopped campaign can be restarted from the saved progress using **Restart campaign**; the Control Center reopens it and resumes only when no unresolved task failure requires operator attention. Restart does not recreate already-issued active tasks.
 
 The **Experiments** tab shows 10 records per page initially. Pagination changes only the displayed records; all imported experiments remain in SQLite and in the campaign queue.
 
@@ -178,10 +178,10 @@ Pause stops issuing new tasks only. Resume allows task issuance to continue. Abo
 - `GET /api/v1/experiments?offset=0&limit=10` (paginated; default 10)
 - `GET /api/v1/campaigns`
 - `GET /api/v1/campaigns/folders` (eligible folders under `campaigns_root`, with imported state)
-- `POST /api/v1/campaigns/import` with `{ "campaign_id": "<CAMPAIGN_ID>" }`
+- `POST /api/v1/campaigns/import` with `{ "campaign_folder": "<FOLDER_NAME>", "output_policy": "new_folder" }` (also accepts `replace_existing`; legacy `campaign_id` selector remains supported)
 - `GET /api/v1/campaigns/{campaign_id}`
-- `POST /api/v1/campaigns/{campaign_id}/start|pause|resume|stop`
-- `POST /api/v1/campaigns/{campaign_id}/experiments/{experiment_id}/retry|skip`
+- `POST /api/v1/campaigns/{campaign_id}/start|pause|resume|stop|reopen`
+- `POST /api/v1/campaigns/{campaign_id}/experiments/{experiment_id}/retry|skip|reopen|output-conflict`
 - `GET /api/v1/campaigns/{campaign_id}/experiments?offset=0&limit=10`
 - `POST /api/v1/experiments/import`
 - `POST /api/v1/experiments/{id}/start`

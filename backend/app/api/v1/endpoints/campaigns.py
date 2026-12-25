@@ -2,6 +2,7 @@ from __future__ import annotations
 import json
 import hashlib
 import re
+import uuid
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -19,7 +20,7 @@ from app.services_orchestration import (
     parse_experiment_yaml,
     resolve_output_conflict,
 )
-from app.core.config import APP_CONFIG
+from app.core.config import APP_CONFIG, OUTPUT_DIRECTORY
 
 router = APIRouter()
 
@@ -29,6 +30,31 @@ class OutputConflictResolution(BaseModel):
 
 def _campaign_root() -> Path:
     return Path(APP_CONFIG.get("paths", {}).get("campaigns_root") or SHARED_ROOT).expanduser()
+
+def _safe_campaign_data_root(value: str | None, fallback: Path) -> Path:
+    """Resolve an experiment data root and reject paths outside shared storage."""
+    candidate = Path(value) if value else fallback
+    if not candidate.is_absolute():
+        candidate = SHARED_ROOT / candidate
+    root = Path(SHARED_ROOT).resolve()
+    resolved = candidate.resolve()
+    if resolved == root or root not in resolved.parents:
+        raise ValueError(f"Experiment data path is outside shared_root: {candidate}")
+    return resolved
+
+
+def _source_campaign_runs(db: Session, source_campaign_id: str) -> list[Campaign]:
+    """Find all execution records belonging to one Campaign Manager source campaign."""
+    return (
+        db.query(Campaign)
+        .filter(
+            (Campaign.source_campaign_id == source_campaign_id)
+            | (Campaign.campaign_id == source_campaign_id)
+        )
+        .order_by(Campaign.id.asc())
+        .all()
+    )
+
 
 def _experiment_payload(exp: Experiment, db: Session):
     tasks = db.query(Task).filter(Task.experiment_id == exp.id).order_by(Task.id).all()
@@ -133,6 +159,8 @@ def serialize_campaign(campaign: Campaign, db: Session):
     return {
         "id": campaign.id,
         "campaign_id": campaign.campaign_id,
+        "source_campaign_id": campaign.source_campaign_id or campaign.campaign_id,
+        "run_number": campaign.run_number or 1,
         "name": campaign.name,
         "description": campaign.description,
         "status": campaign.status,
@@ -164,10 +192,11 @@ def _set_campaign_pointer(db: Session, campaign: Campaign):
 
 
 class CampaignImport(BaseModel):
-    # New clients identify the descriptive storage directory explicitly.
-    # campaign_id remains accepted for compatibility with the previous API.
+    # campaign_folder is preferred; campaign_id remains accepted for API compatibility.
     campaign_folder: str | None = None
     campaign_id: str | None = None
+    # new_folder preserves old data; replace_existing backs it up before reusing the path.
+    output_policy: str = "new_folder"
 
 
 def _campaign_files(folder: Path):
@@ -344,15 +373,18 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
     selector = str(payload.campaign_folder or payload.campaign_id or "").strip()
     if not selector:
         raise HTTPException(422, "Provide campaign_folder (preferred) or campaign_id.")
+    if payload.output_policy not in ("new_folder", "replace_existing"):
+        raise HTTPException(422, "output_policy must be 'new_folder' or 'replace_existing'.")
+
     folder = _resolve_campaign_dir(selector)
     metadata = _campaign_metadata(folder)
     if metadata is None:
         raise HTTPException(422, "Campaign must contain campaign_master.yaml and experiments/generation_manifest.yaml.")
 
-    master_path, manifest_path, master, manifest, meta, campaign_id, campaign_name = metadata
+    master_path, manifest_path, master, manifest, meta, source_campaign_id, campaign_name = metadata
     try:
-        manifest_campaign_id = str(manifest.get("campaign_id") or campaign_id).strip()
-        if manifest_campaign_id != campaign_id:
+        manifest_campaign_id = str(manifest.get("campaign_id") or source_campaign_id).strip()
+        if manifest_campaign_id != source_campaign_id:
             raise ValueError("Campaign ID differs between campaign master YAML and generation manifest.")
 
         entries = _manifest_experiment_entries(manifest)
@@ -408,8 +440,8 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
                     f"Experiment ID mismatch in {source_path}: the YAML declares "
                     f"{yaml_experiment_id!r}, but generation_manifest.yaml lists {source_id!r}."
                 )
-            doc_campaign_id = str(doc.get("campaign_id") or campaign_id).strip()
-            if doc_campaign_id != campaign_id:
+            doc_campaign_id = str(doc.get("campaign_id") or source_campaign_id).strip()
+            if doc_campaign_id != source_campaign_id:
                 raise ValueError(f"Experiment {source_id} references another campaign.")
 
             manifest_name = str(entry.get("experiment_name") or "").strip()
@@ -420,52 +452,142 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
                     f"but setup YAML has {yaml_name!r}."
                 )
             experiment_name = manifest_name or yaml_name or source_id
-
-            runtime_suffix = hashlib.sha256(campaign_id.encode("utf-8")).hexdigest()[:12]
-            runtime_id = f"{source_id}__{runtime_suffix}"
             parse_experiment_yaml(source_yaml)
-            prepared.append((runtime_id, source_id, experiment_name, source_yaml, order, source_path))
+            prepared.append((source_id, experiment_name, source_yaml, order, source_path))
     except Exception as exc:
         raise HTTPException(422, f"Campaign validation failed: {exc}")
 
-    if db.query(Campaign).filter_by(campaign_id=campaign_id).first():
-        raise HTTPException(409, f"Campaign {campaign_id} has already been imported.")
-    duplicates = [
-        runtime_id for runtime_id, *_ in prepared
-        if db.query(Experiment).filter_by(experiment_id=runtime_id).first()
-    ]
-    if duplicates:
-        raise HTTPException(409, f"Some campaign experiments are already imported: {', '.join(duplicates[:5])}")
+    previous_runs = _source_campaign_runs(db, source_campaign_id)
+    run_number = max((int(c.run_number or 1) for c in previous_runs), default=0) + 1
+    run_token = uuid.uuid4().hex[:8]
+    if not previous_runs:
+        execution_campaign_id = source_campaign_id
+    else:
+        execution_campaign_id = f"{source_campaign_id[:65]}__RUN{run_number}_{run_token}"
+    if db.query(Campaign).filter_by(campaign_id=execution_campaign_id).first():
+        raise HTTPException(409, "Could not allocate a unique campaign execution ID. Refresh and try again.")
 
-    campaign = Campaign(
-        campaign_id=campaign_id,
-        name=campaign_name or campaign_id,
-        description=meta.get("objective"),
-        yaml_path=str(master_path),
-        status="imported",
-        execution_order=json.dumps([item[1] for item in prepared]),
-        failure_policy="pause",
-    )
-    db.add(campaign)
-    db.flush()
-    for runtime_id, source_id, experiment_name, source_yaml, order, source_path in prepared:
-        db.add(Experiment(
-            experiment_id=runtime_id,
-            source_experiment_id=source_id,
-            name=experiment_name,
-            campaign_id=campaign.id,
-            campaign_order=order,
-            status="queued",
-            source_yaml=source_yaml,
-            source_path=str(source_path),
-            # Preserve the existing stable-ID-based station output convention.
-            data_path=str(SHARED_ROOT / "data" / runtime_id),
-            control_command="run",
-            current_step_index=0,
-        ))
-    db.commit()
-    db.refresh(campaign)
-    return serialize_campaign(campaign, db)
+    # Reusing old output folders is only safe after all older station tasks have
+    # reached terminal states. A stopped workflow may still have work running locally.
+    previous_experiments: dict[str, Experiment] = {}
+    if previous_runs:
+        latest_run = previous_runs[-1]
+        previous_experiments = {
+            (exp.source_experiment_id or exp.experiment_id): exp
+            for exp in db.query(Experiment).filter(Experiment.campaign_id == latest_run.id).all()
+        }
+
+    if payload.output_policy == "replace_existing" and previous_runs:
+        active_task = (
+            db.query(Task)
+            .join(Experiment, Task.experiment_id == Experiment.id)
+            .filter(
+                Experiment.campaign_id.in_([campaign.id for campaign in previous_runs]),
+                Task.status.in_(("pending", "waiting_for_operator", "running", "blocked")),
+            )
+            .first()
+        )
+        if active_task:
+            raise HTTPException(
+                409,
+                "Cannot reuse existing output folders while a previous campaign run still has an active or blocked station task. "
+                "Wait for station tasks to finish, or choose 'Create a new data folder'.",
+            )
+
+    prepared_with_roots = []
+    backup_moves: list[tuple[Path, Path]] = []
+    try:
+        for source_id, experiment_name, source_yaml, order, source_path in prepared:
+            runtime_suffix = hashlib.sha256(execution_campaign_id.encode("utf-8")).hexdigest()[:12]
+            runtime_id = f"{source_id}__{runtime_suffix}"
+            fallback_root = SHARED_ROOT / OUTPUT_DIRECTORY / runtime_id
+            previous_exp = previous_experiments.get(source_id)
+            if payload.output_policy == "replace_existing" and previous_exp:
+                data_root = _safe_campaign_data_root(previous_exp.data_path, fallback_root)
+            else:
+                data_root = _safe_campaign_data_root(None, fallback_root)
+            prepared_with_roots.append(
+                (runtime_id, source_id, experiment_name, source_yaml, order, source_path, data_root)
+            )
+
+        duplicate_runtime_ids = [
+            item[0] for item in prepared_with_roots
+            if db.query(Experiment).filter_by(experiment_id=item[0]).first()
+        ]
+        if duplicate_runtime_ids:
+            raise ValueError(
+                "Some generated runtime experiment IDs already exist: "
+                + ", ".join(duplicate_runtime_ids[:5])
+            )
+
+        if payload.output_policy == "replace_existing" and previous_runs:
+            seen_roots = set()
+            for item in prepared_with_roots:
+                data_root = item[-1]
+                key = str(data_root)
+                if key in seen_roots:
+                    continue
+                seen_roots.add(key)
+                if data_root.exists():
+                    backup_root = data_root.with_name(
+                        f"{data_root.name}.backup-run{run_number}-{run_token}"
+                    )
+                    if backup_root.exists():
+                        raise FileExistsError(f"Backup destination already exists: {backup_root}")
+                    backup_moves.append((data_root, backup_root))
+    except Exception as exc:
+        raise HTTPException(422, f"Campaign output configuration failed: {exc}")
+
+    moved_roots: list[tuple[Path, Path]] = []
+    try:
+        # Move old data roots to sibling backups. No files are deleted; failed
+        # imports restore any roots already moved.
+        for original_root, backup_root in backup_moves:
+            original_root.rename(backup_root)
+            moved_roots.append((original_root, backup_root))
+
+        campaign = Campaign(
+            campaign_id=execution_campaign_id,
+            source_campaign_id=source_campaign_id,
+            run_number=run_number,
+            name=campaign_name or source_campaign_id,
+            description=meta.get("objective"),
+            yaml_path=str(master_path),
+            status="imported",
+            execution_order=json.dumps([item[1] for item in prepared_with_roots]),
+            failure_policy="pause",
+        )
+        db.add(campaign)
+        db.flush()
+        for runtime_id, source_id, experiment_name, source_yaml, order, source_path, data_root in prepared_with_roots:
+            db.add(Experiment(
+                experiment_id=runtime_id,
+                source_experiment_id=source_id,
+                name=experiment_name,
+                campaign_id=campaign.id,
+                campaign_order=order,
+                status="queued",
+                source_yaml=source_yaml,
+                source_path=str(source_path),
+                data_path=str(data_root),
+                control_command="run",
+                current_step_index=0,
+            ))
+        db.commit()
+        db.refresh(campaign)
+        return serialize_campaign(campaign, db)
+    except Exception as exc:
+        db.rollback()
+        for original_root, backup_root in reversed(moved_roots):
+            try:
+                if backup_root.exists() and not original_root.exists():
+                    backup_root.rename(original_root)
+            except OSError:
+                # Preserve the backup even if automatic rollback is blocked by SMB.
+                pass
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(409, f"Campaign re-import failed without replacing previous records: {exc}")
 
 
 @router.get("/folders")
@@ -479,7 +601,10 @@ def list_campaign_folders(db: Session = Depends(get_db)):
     if not root.is_dir():
         raise HTTPException(503, "Configured campaigns_root is not a directory.")
 
-    imported_ids = {campaign_id for (campaign_id,) in db.query(Campaign.campaign_id).all()}
+    imported_runs: dict[str, int] = {}
+    for campaign in db.query(Campaign).all():
+        source_id = campaign.source_campaign_id or campaign.campaign_id
+        imported_runs[source_id] = imported_runs.get(source_id, 0) + 1
     folders = []
     try:
         entries = sorted(root.iterdir(), key=lambda path: path.name.casefold())
@@ -505,7 +630,8 @@ def list_campaign_folders(db: Session = Depends(get_db)):
             "folder_name": folder.name,
             "campaign_id": campaign_id,
             "campaign_name": campaign_name,
-            "is_imported": campaign_id in imported_ids,
+            "is_imported": imported_runs.get(campaign_id, 0) > 0,
+            "imported_runs": imported_runs.get(campaign_id, 0),
         })
     return folders
 

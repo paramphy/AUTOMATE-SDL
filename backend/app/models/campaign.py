@@ -6,6 +6,9 @@ class Campaign(Base):
     __tablename__ = "campaigns"
     id = Column(Integer, primary_key=True, index=True)
     campaign_id = Column(String(100), unique=True, nullable=False, index=True)
+    # campaign_id identifies one execution; source_campaign_id links reruns to the source Campaign Manager campaign.
+    source_campaign_id = Column(String(100), nullable=True, index=True)
+    run_number = Column(Integer, nullable=False, default=1, server_default="1")
     name = Column(String(200), nullable=False)
     description = Column(Text, nullable=True)
     yaml_path = Column(Text, nullable=True)

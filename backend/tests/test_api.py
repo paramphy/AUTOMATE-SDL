@@ -568,6 +568,10 @@ def test_import_descriptive_campaign_and_experiment_paths_without_changing_runti
         descriptive_layout=True,
     )
     monkeypatch.setattr(campaign_api, "_campaign_root", lambda: tmp_path)
+    monkeypatch.setattr(campaign_api, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(campaign_api, "OUTPUT_DIRECTORY", "data")
+    monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(orchestration, "OUTPUT_DIRECTORY", "data")
     monkeypatch.setattr(
         orchestration, "load_config", lambda: _campaign_import_test_config()
     )
@@ -642,6 +646,7 @@ def test_campaign_folder_discovery_exposes_folder_name_and_stable_campaign_id(
                 "campaign_id": campaign_id,
                 "campaign_name": campaign_name,
                 "is_imported": False,
+                "imported_runs": 0,
             }
         ]
     finally:
@@ -944,3 +949,203 @@ def test_existing_output_stop_leaves_files_and_does_not_issue_instruction(monkey
         db.close()
         engine.dispose()
 
+
+
+def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
+    tmp_path, monkeypatch
+):
+    from pathlib import Path
+
+    from app import services_orchestration as orchestration
+    from app.api.v1.endpoints import campaigns as campaign_api
+    from app.api.v1.endpoints.campaigns import CampaignImport
+    from app.models import Campaign, Experiment, Task
+
+    engine, db = _reservation_test_session()
+    campaign_id = "CMP_RERUN_001"
+    campaign_name = "Cu-Zn-S_rerun_test"
+    folder = _write_campaign_import_fixture(
+        tmp_path,
+        folder_name=campaign_name,
+        campaign_id=campaign_id,
+        campaign_name=campaign_name,
+        experiment_name="Cu-Zn-S_deposition_test",
+    )
+    monkeypatch.setattr(campaign_api, "_campaign_root", lambda: tmp_path)
+    monkeypatch.setattr(campaign_api, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(campaign_api, "OUTPUT_DIRECTORY", "data")
+    monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(orchestration, "OUTPUT_DIRECTORY", "data")
+    monkeypatch.setattr(
+        orchestration, "load_config", lambda: _campaign_import_test_config()
+    )
+
+    published = []
+    monkeypatch.setattr(
+        orchestration,
+        "_atomic_json",
+        lambda path, payload: published.append((path, payload)),
+    )
+
+    try:
+        first = campaign_api.import_campaign(
+            CampaignImport(campaign_folder=folder.name), db
+        )
+        first_exp = (
+            db.query(Experiment)
+            .filter(Experiment.campaign_id == first["id"])
+            .one()
+        )
+        first_root = Path(first_exp.data_path)
+        first_root.mkdir(parents=True)
+        first_marker = first_root / "first_run.txt"
+        first_marker.write_text("retain first run", encoding="utf-8")
+
+        second = campaign_api.import_campaign(
+            CampaignImport(campaign_folder=folder.name, output_policy="new_folder"),
+            db,
+        )
+        second_exp = (
+            db.query(Experiment)
+            .filter(Experiment.campaign_id == second["id"])
+            .one()
+        )
+        second_root = Path(second_exp.data_path)
+        second_root.mkdir(parents=True)
+        second_marker = second_root / "second_run.txt"
+        second_marker.write_text("retain second run until backup", encoding="utf-8")
+
+        assert first["campaign_id"] == campaign_id
+        assert second["source_campaign_id"] == campaign_id
+        assert second["campaign_id"] != first["campaign_id"]
+        assert second["run_number"] == 2
+        assert first_exp.experiment_id != second_exp.experiment_id
+        assert first_root != second_root
+        assert first_marker.read_text(encoding="utf-8") == "retain first run"
+
+        third = campaign_api.import_campaign(
+            CampaignImport(
+                campaign_folder=folder.name,
+                output_policy="replace_existing",
+            ),
+            db,
+        )
+        third_exp = (
+            db.query(Experiment)
+            .filter(Experiment.campaign_id == third["id"])
+            .one()
+        )
+        assert third["run_number"] == 3
+        assert third_exp.data_path == second_exp.data_path
+        assert not second_root.exists()
+
+        backups = list(
+            second_root.parent.glob(f"{second_root.name}.backup-run3-*")
+        )
+        assert len(backups) == 1
+        assert (backups[0] / "second_run.txt").read_text(encoding="utf-8") == (
+            "retain second run until backup"
+        )
+        assert first_marker.read_text(encoding="utf-8") == "retain first run"
+
+        third_exp.status = "running"
+        db.flush()
+        orchestration._create_next_task(db, third_exp)
+        task = (
+            db.query(Task)
+            .filter(Task.experiment_id == third_exp.id)
+            .one()
+        )
+        expected_destination = (
+            Path(third_exp.data_path).relative_to(tmp_path)
+            / f"{Path(third_exp.data_path).name}_deposition"
+        ).as_posix()
+        assert task.destination == expected_destination
+        assert len(published) == 1
+        instruction = published[0][1]
+        assert instruction["destination"] == expected_destination
+        assert instruction["parameters"]["output_path"] == expected_destination
+        assert instruction["campaign_id"] == campaign_id
+        assert instruction["campaign_run_id"] == third["campaign_id"]
+
+        listed = campaign_api.list_campaign_folders(db)
+        assert listed[0]["is_imported"] is True
+        assert listed[0]["imported_runs"] == 3
+        assert (
+            db.query(Campaign)
+            .filter(Campaign.source_campaign_id == campaign_id)
+            .count()
+            == 3
+        )
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_campaign_reimport_replace_is_blocked_while_prior_station_task_is_active(
+    tmp_path, monkeypatch
+):
+    from pathlib import Path
+
+    import pytest
+    from fastapi import HTTPException
+
+    from app.api.v1.endpoints import campaigns as campaign_api
+    from app.api.v1.endpoints.campaigns import CampaignImport
+    from app.models import Campaign, Experiment, Task
+
+    engine, db = _reservation_test_session()
+    campaign_id = "CMP_RERUN_ACTIVE"
+    campaign_name = "Cu-Zn-S_active_rerun_test"
+    folder = _write_campaign_import_fixture(
+        tmp_path,
+        folder_name=campaign_name,
+        campaign_id=campaign_id,
+        campaign_name=campaign_name,
+        experiment_name="Cu-Zn-S_active_test",
+    )
+    monkeypatch.setattr(campaign_api, "_campaign_root", lambda: tmp_path)
+    monkeypatch.setattr(campaign_api, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(campaign_api, "OUTPUT_DIRECTORY", "data")
+
+    try:
+        first = campaign_api.import_campaign(
+            CampaignImport(campaign_folder=folder.name), db
+        )
+        first_exp = (
+            db.query(Experiment)
+            .filter(Experiment.campaign_id == first["id"])
+            .one()
+        )
+        old_root = Path(first_exp.data_path)
+        old_root.mkdir(parents=True)
+        (old_root / "keep.txt").write_text("active run output", encoding="utf-8")
+
+        db.add(
+            Task(
+                task_id="task-active-reimport-guard",
+                name="Active Raman task",
+                status="running",
+                experiment_id=first_exp.id,
+            )
+        )
+        db.commit()
+
+        with pytest.raises(HTTPException) as exc:
+            campaign_api.import_campaign(
+                CampaignImport(
+                    campaign_folder=folder.name,
+                    output_policy="replace_existing",
+                ),
+                db,
+            )
+
+        assert exc.value.status_code == 409
+        assert "active or blocked station task" in str(exc.value.detail)
+        assert old_root.is_dir()
+        assert (old_root / "keep.txt").read_text(encoding="utf-8") == "active run output"
+        assert list(old_root.parent.glob(f"{old_root.name}.backup-run*")) == []
+        assert db.query(Campaign).count() == 1
+    finally:
+        db.close()
+        engine.dispose()
