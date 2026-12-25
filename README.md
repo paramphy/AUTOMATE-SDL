@@ -130,7 +130,7 @@ Keep the existing `stations`, `routes`, and `operations` sections unless the act
 ### 2.4 Install the backend
 
 ```powershell
-cd C:\LabSoftware\\AUTOMATE-SDL\\backend
+cd C:\LabSoftware\AUTOMATE-SDL\backend
 
 py -m venv .venv
 .\\.venv\\Scripts\\Activate.ps1
@@ -150,7 +150,7 @@ The backend also applies its schema compatibility updates automatically when it 
 Open a second PowerShell window:
 
 ```powershell
-cd C:\LabSoftware\\AUTOMATE-SDL\\frontend
+cd C:\LabSoftware\AUTOMATE-SDL\frontend
 
 npm install
 npm run build
@@ -209,7 +209,7 @@ The Control Center Settings page is informational and read-only. It does not edi
 In PowerShell:
 
 ```powershell
-cd C:\LabSoftware\\AUTOMATE-SDL\\backend
+cd C:\LabSoftware\AUTOMATE-SDL\backend
 .\\.venv\\Scripts\\Activate.ps1
 
 uvicorn app.main:app --host 0.0.0.0 --port 8000
@@ -226,7 +226,7 @@ Check the API documentation:
 In a second PowerShell window:
 
 ```powershell
-cd C:\LabSoftware\\AUTOMATE-SDL\\frontend
+cd C:\LabSoftware\AUTOMATE-SDL\frontend
 npm run dev
 ```
 
@@ -268,7 +268,7 @@ To update an existing checkout:
 Example:
 
 ```powershell
-cd C:\LabSoftware\\AUTOMATE-SDL
+cd C:\LabSoftware\AUTOMATE-SDL
 git status
 git pull origin main
 
