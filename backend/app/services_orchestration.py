@@ -133,6 +133,155 @@ def _atomic_json(path: Path, payload: dict):
 def _event(db, task, event_type, message=None):
     db.add(TaskEvent(task_id=task.id, event_type=event_type, message=message))
 
+
+OUTPUT_CONFLICT_PREFIX = "OUTPUT_CONFLICT:"
+
+
+def has_output_conflict_marker(task: Task | None) -> bool:
+    return bool(
+        task
+        and isinstance(task.error, str)
+        and task.error.startswith(OUTPUT_CONFLICT_PREFIX)
+    )
+
+
+def is_output_conflict_task(task: Task | None) -> bool:
+    return bool(task and task.status == "waiting_for_operator" and has_output_conflict_marker(task))
+
+
+def output_conflict_message(task: Task | None) -> str | None:
+    if not has_output_conflict_marker(task):
+        return None
+    return str(task.error)[len(OUTPUT_CONFLICT_PREFIX):].strip()
+
+
+def _destination_path(destination: str) -> Path:
+    """Resolve a relative station output destination inside the shared root."""
+    relative = Path(destination)
+    if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
+        raise ValueError(f"Unsafe task output destination: {destination!r}")
+    root = Path(SHARED_ROOT).resolve()
+    resolved = (root / relative).resolve()
+    if resolved == root or root not in resolved.parents:
+        raise ValueError(f"Task output destination escapes shared_root: {destination!r}")
+    return resolved
+
+
+def _instruction_payload(exp: Experiment, task: Task) -> dict:
+    doc, steps = parse_experiment_yaml(exp.source_yaml or "")
+    step = next((item for item in steps if item["step_id"] == task.step_id), None)
+    if step is None:
+        raise ValueError(f"Could not find workflow step {task.step_id!r} for task {task.task_id}.")
+
+    experiment_type = str(
+        step.get("experiment_type")
+        or ("rgb" if str(task.operation or "").lower() == "camera.capture" else task.step_id.lower())
+    )
+    parameters = dict(task.parameters or {})
+    if str(task.operation or "").lower() != "camera.capture":
+        parameters.setdefault("output_path", task.destination)
+    machine_id = task.machine.machine_id if task.machine else step["machine_id"]
+    return {
+        "protocol_version": "1.0",
+        "task_id": task.task_id,
+        "machine_id": machine_id,
+        "instrument_id": task.instrument_id,
+        "experiment_name": str(step.get("experiment_name") or experiment_type),
+        "experiment_type": experiment_type,
+        "source_experiment_id": exp.source_experiment_id or exp.experiment_id,
+        "campaign_id": exp.campaign.campaign_id if exp.campaign else None,
+        "experiment_id": exp.experiment_id,
+        "sample_id": step.get("sample_id") or doc.get("sample_id"),
+        "step_id": task.step_id,
+        "operation": task.operation or task.task_type,
+        "operator_instructions": (
+            step.get("operator_instructions")
+            or doc.get("operator_instructions")
+            or f"Prepare the sample for {step['name']}, check the instrument, then press Ready / Start."
+        ),
+        "parameters": parameters,
+        "destination": task.destination,
+        "created_at": utcnow().isoformat(),
+    }
+
+
+def _publish_task_instruction(db: Session, exp: Experiment, task: Task) -> None:
+    instruction_path = _instruction_file(task)
+    if instruction_path.exists():
+        raise FileExistsError(
+            f"Instruction file already exists for task {task.task_id}: {instruction_path}"
+        )
+    _atomic_json(instruction_path, _instruction_payload(exp, task))
+    _event(db, task, "issued", "Task instruction published; awaiting station execution/sample confirmation.")
+
+
+def resolve_output_conflict(db: Session, exp: Experiment, decision: str) -> Task:
+    """Resolve an output collision without silently overwriting previous data.
+
+    Replace moves the existing output directory to a sibling backup folder before
+    publishing the already-reserved task. Stop cancels the unissued task and
+    leaves the experiment stopped and recoverable.
+    """
+    if decision not in {"replace", "stop"}:
+        raise ValueError("Decision must be 'replace' or 'stop'.")
+
+    task = (
+        db.query(Task)
+        .filter(Task.experiment_id == exp.id)
+        .order_by(Task.id.desc())
+        .first()
+    )
+    if not is_output_conflict_task(task):
+        raise ValueError("This experiment has no unresolved output-directory conflict.")
+
+    destination = _destination_path(task.destination or "")
+    if decision == "stop":
+        task.status = "cancelled"
+        task.completed_at = utcnow()
+        exp.retry_step_index = max(0, exp.current_step_index - 1)
+        exp.status = "stopped"
+        exp.control_command = "stop"
+        _event(
+            db,
+            task,
+            "output_conflict_stopped",
+            f"Operator stopped the experiment because output already existed: {destination}",
+        )
+        return task
+
+    backup_path = None
+    if destination.exists():
+        backup_path = destination.with_name(f"{destination.name}.replaced-{task.task_id}")
+        if backup_path.exists():
+            raise FileExistsError(f"Output backup already exists; refusing to overwrite it: {backup_path}")
+        destination.rename(backup_path)
+
+    try:
+        task.status = "pending"
+        task.error = None
+        task.started_at = None
+        task.completed_at = None
+        _publish_task_instruction(db, exp, task)
+    except Exception:
+        # Restore the original folder if the task could not be safely re-issued.
+        task.status = "waiting_for_operator"
+        task.error = f"{OUTPUT_CONFLICT_PREFIX}{destination}"
+        if backup_path is not None and backup_path.exists() and not destination.exists():
+            backup_path.rename(destination)
+        raise
+
+    if backup_path is not None:
+        _event(
+            db,
+            task,
+            "output_replaced",
+            f"Previous output preserved at {backup_path}; new task will write to {destination}.",
+        )
+    exp.status = "running"
+    exp.control_command = "run"
+    return task
+
+
 def _status_file(task: Task) -> Path:
     cfg=load_config(); status_dir=STATUS_DIRECTORY
     return SHARED_ROOT / status_dir / str(task.machine.machine_id if task.machine else '') / f'{task.task_id}.json'
@@ -349,73 +498,99 @@ def _sync_task_status(db: Session, task: Task):
     return changed
 
 def _create_next_task(db: Session, exp: Experiment):
-    if exp.status!='running': return
-    doc, steps=parse_experiment_yaml(exp.source_yaml or '')
-    existing=db.query(Task).filter(Task.experiment_id==exp.id).order_by(Task.id).all()
+    if exp.status != "running":
+        return
+    doc, steps = parse_experiment_yaml(exp.source_yaml or "")
+    existing = db.query(Task).filter(Task.experiment_id == exp.id).order_by(Task.id).all()
     if exp.retry_step_index is not None:
-        next_index=exp.retry_step_index
+        next_index = exp.retry_step_index
     else:
-        if existing and existing[-1].status != 'completed': return
-        next_index=exp.current_step_index
-    if next_index>=len(steps):
-        exp.status='completed'; return
-    step=steps[next_index]
-    machine=db.query(Machine).filter_by(machine_id=step['machine_id']).first()
+        if existing and existing[-1].status != "completed":
+            return
+        next_index = exp.current_step_index
+    if next_index >= len(steps):
+        exp.status = "completed"
+        return
+
+    step = steps[next_index]
+    machine = db.query(Machine).filter_by(machine_id=step["machine_id"]).first()
     if not machine:
-        machine=Machine(machine_id=step['machine_id'],name=step['machine_id'].replace('-',' ').title(),status='unknown')
-        db.add(machine); db.flush()
-    experiment_type = str(step.get('experiment_type') or ('rgb' if str(step.get('operation') or '').lower() == 'camera.capture' else step['step_id'].lower()))
-    experiment_name = str(step.get('experiment_name') or experiment_type)
-    destination=f"data/{exp.experiment_id}/{exp.experiment_id}_{experiment_type}"
-    task_id=f"task-{exp.experiment_id}-{next_index+1:03d}-{uuid.uuid4().hex[:8]}"
-    instrument_id = step.get('instrument_id')
-    if not instrument_id and _normal(str(step.get('step_id', ''))) == 'thorlabs_camera':
-        instrument_id = 'THORCAM'
+        machine = Machine(
+            machine_id=step["machine_id"],
+            name=step["machine_id"].replace("-", " ").title(),
+            status="unknown",
+        )
+        db.add(machine)
+        db.flush()
+
+    experiment_type = str(
+        step.get("experiment_type")
+        or ("rgb" if str(step.get("operation") or "").lower() == "camera.capture" else step["step_id"].lower())
+    )
+    destination = f"data/{exp.experiment_id}/{exp.experiment_id}_{experiment_type}"
+    destination_path = _destination_path(destination)
+    task_id = f"task-{exp.experiment_id}-{next_index + 1:03d}-{uuid.uuid4().hex[:8]}"
+
+    instrument_id = step.get("instrument_id")
+    if not instrument_id and _normal(str(step.get("step_id", ""))) == "thorlabs_camera":
+        instrument_id = "THORCAM"
     if not instrument_id:
-        configured = _station_dirs().get(step['machine_id'], {}).get('instruments', [])
-        if isinstance(configured, dict):
-            configured_ids = list(configured.keys())
-        else:
-            configured_ids = list(configured)
-        matching = [value for value in configured_ids if _normal(str(value)) == _normal(str(step.get('step_id', '')))]
+        configured = _station_dirs().get(step["machine_id"], {}).get("instruments", [])
+        configured_ids = list(configured.keys()) if isinstance(configured, dict) else list(configured)
+        matching = [
+            value for value in configured_ids
+            if _normal(str(value)) == _normal(str(step.get("step_id", "")))
+        ]
         if not matching:
-            matching = [value for value in configured_ids if _normal(str(value)) == _normal(str(step.get('operation', '')))]
+            matching = [
+                value for value in configured_ids
+                if _normal(str(value)) == _normal(str(step.get("operation", "")))
+            ]
         if len(matching) == 1:
             instrument_id = matching[0]
         elif len(configured_ids) == 1:
             instrument_id = configured_ids[0]
-    # Task creation is the reservation: pending tasks occupy the instrument
-    # immediately, including while the station waits for operator confirmation.
+
+    # Check instrument reservation before creating either a normal task or an
+    # output-conflict decision. The conflict task itself then reserves the
+    # physical instrument while the operator decides what to do.
     if not _instrument_is_available(db, instrument_id, machine.id):
         return
-    parameters = dict(step.get('parameters') or {})
-    if str(step.get('operation') or '').lower() != 'camera.capture':
-        parameters.setdefault('output_path', destination)
-    sample_id = step.get('sample_id') or doc.get('sample_id')
-    operator_instructions = step.get('operator_instructions') or doc.get('operator_instructions')
-    instruction={
-      'protocol_version':'1.0',
-      'task_id':task_id,
-      'machine_id':step['machine_id'],
-      'instrument_id':instrument_id,
-      'experiment_name':experiment_name,
-      'experiment_type':experiment_type,
-      'source_experiment_id':exp.source_experiment_id or exp.experiment_id,
-      'campaign_id':exp.campaign.campaign_id if exp.campaign else None,
-      'experiment_id':exp.experiment_id,
-      'sample_id':sample_id,
-      'step_id':step['step_id'],
-      'operation':step['operation'],
-      'operator_instructions':operator_instructions or f"Prepare the sample for {step['name']}, check the instrument, then press Ready / Start.",
-      'parameters':parameters,
-      'destination':destination,
-      'created_at':utcnow().isoformat(),
-    }
-    task=Task(task_id=task_id,step_id=step['step_id'],name=step['name'],task_type=step['operation'],operation=step['operation'],parameters=parameters,destination=destination,status='pending',machine_id=machine.id,instrument_id=instrument_id,experiment_id=exp.id)
-    db.add(task); db.flush(); _event(db,task,'issued','Task instruction published; awaiting station execution/sample confirmation.')
-    _atomic_json(_instruction_file(task),instruction)
-    exp.current_step_index=max(exp.current_step_index, next_index+1)
-    exp.retry_step_index=None
+
+    parameters = dict(step.get("parameters") or {})
+    if str(step.get("operation") or "").lower() != "camera.capture":
+        parameters.setdefault("output_path", destination)
+
+    output_exists = destination_path.exists()
+    task = Task(
+        task_id=task_id,
+        step_id=step["step_id"],
+        name=step["name"],
+        task_type=step["operation"],
+        operation=step["operation"],
+        parameters=parameters,
+        destination=destination,
+        status="waiting_for_operator" if output_exists else "pending",
+        error=f"{OUTPUT_CONFLICT_PREFIX}{destination_path}" if output_exists else None,
+        machine_id=machine.id,
+        instrument_id=instrument_id,
+        experiment_id=exp.id,
+    )
+    db.add(task)
+    db.flush()
+    exp.current_step_index = max(exp.current_step_index, next_index + 1)
+    exp.retry_step_index = None
+
+    if output_exists:
+        message = f"Output directory already exists: {destination_path}"
+        _event(db, task, "output_conflict", message)
+        exp.status = "needs_attention"
+        if exp.campaign is not None:
+            exp.campaign.status = "needs_attention"
+            exp.campaign.current_experiment_id = exp.experiment_id
+        return
+
+    _publish_task_instruction(db, exp, task)
 
 def _refresh_demo_heartbeats():
     if not load_config().get('settings', {}).get('demo_mode_enabled', False): return
@@ -433,7 +608,7 @@ def _select_campaign_current(campaign: Campaign, ordered: list[Experiment]):
     current = next((exp for exp in ordered if exp.status == 'needs_attention'), None)
     if current is None:
         current = next(
-            (exp for exp in ordered if exp.status not in ('completed', 'skipped', 'aborted')),
+            (exp for exp in ordered if exp.status not in ('completed', 'skipped', 'stopped', 'aborted')),
             None,
         )
     campaign.current_experiment_id = current.experiment_id if current else None
@@ -504,8 +679,12 @@ def orchestration_tick():
                     exp.status = 'running'
                 if exp.status == 'running':
                     _create_next_task(db, exp)
+                # A conflict discovered during this tick is an operator gate for
+                # the whole campaign. Do not issue later experiment tasks in this tick.
+                if campaign.status == 'needs_attention':
+                    break
 
-            if all(exp.status in ('completed', 'skipped') for exp in ordered):
+            if all(exp.status in ('completed', 'skipped', 'stopped', 'aborted') for exp in ordered):
                 campaign.status = 'completed'
                 campaign.current_experiment_id = None
             else:

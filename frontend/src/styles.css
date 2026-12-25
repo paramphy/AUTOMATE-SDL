@@ -153,3 +153,13 @@
 .instrument-health-detail{white-space:normal;max-width:360px;min-width:180px;overflow-wrap:anywhere;font-size:10px;color:#77869a;line-height:1.45}
 .pill.unavailable{background:#fff5e5;color:#9b6c18}
 .pill.unknown{background:#eff2f5;color:#7f8b9a}
+
+.output-conflict-backdrop{position:fixed;inset:0;background:rgba(15,27,43,.58);display:grid;place-items:center;padding:20px;z-index:20}
+.output-conflict-dialog{width:min(620px,100%);background:#fff;border:1px solid #e8edf3;border-radius:12px;box-shadow:0 20px 60px #14243b44;padding:22px}
+.output-conflict-dialog h2{font:700 17px Manrope;margin:14px 0 8px;color:#243146}
+.output-conflict-dialog>p{font-size:12px;line-height:1.55;color:#68788d;margin:8px 0}
+.output-conflict-dialog>code{display:block;max-height:110px;overflow:auto;padding:10px 12px;background:#f4f6f9;border:1px solid #e3e8ef;border-radius:7px;color:#44556d;font-size:10px;overflow-wrap:anywhere}
+.output-conflict-dialog .output-conflict-help{margin-top:14px}
+.output-conflict-dialog .failure-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:18px}
+@media(max-width:600px){.output-conflict-dialog{padding:17px}.output-conflict-dialog .failure-actions{justify-content:stretch}.output-conflict-dialog .failure-actions button{flex:1}}
+
