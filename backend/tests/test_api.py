@@ -1157,7 +1157,7 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
     from app import services_orchestration as orchestration
     from app.api.v1.endpoints import campaigns as campaign_api
     from app.api.v1.endpoints import demo as demo_api
-    from app.models import Campaign, Experiment, Task
+    from app.models import Campaign, Experiment, Machine, Task
 
     engine, db = _reservation_test_session()
     config = {
