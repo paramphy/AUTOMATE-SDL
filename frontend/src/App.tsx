@@ -377,6 +377,17 @@ export default function App(){
   finally{setBusyAction('')}
  }
 
+ async function createParallelDemoCampaign(){
+  setBusyAction('parallel-demo-campaign');setNotice('')
+  try{
+   const result=await api.setupParallelDemoCampaign()
+   setSelectedCampaign(result.campaign_id);setCampaignOffset(0)
+   setNotice(result.message+' Campaign: '+result.campaign_id+'. Two instruments can receive tasks in parallel; experiment 3 waits for instrument A.')
+   await load()
+  }catch(err){setNotice(err instanceof Error?err.message:'Parallel demo campaign setup failed.')}
+  finally{setBusyAction('')}
+ }
+
  const campaignActionHandler=(id:string,action:'start'|'pause'|'resume'|'stop'|'restart')=>void runCampaignAction(id,action)
  const selectCampaign=(id:string)=>{setSelectedCampaign(id);setCampaignOffset(0);window.scrollTo({top:0,behavior:'smooth'})}
  const selected=campaigns.find(c=>c.campaign_id===selectedCampaign)
@@ -454,6 +465,11 @@ export default function App(){
         </div>
         {!campaignFoldersLoading&&!campaignFoldersError&&!campaignFolders.length&&<small>No eligible campaign folders found under the configured campaigns_root.</small>}
         <small>When reusing data, the previous run's experiment folders are moved to timestamp/run-specific backup folders. Replacement is blocked while older station tasks are active.</small>
+        <div className="demo-controls">
+         <div><b>Test parallel scheduling without laboratory hardware</b><small>Creates three simulated experiments sharing two virtual instruments. The first two should start together; the third waits for instrument A.</small></div>
+         <button className="action primary" disabled={!!busyAction} onClick={()=>void createParallelDemoCampaign()}><Cpu size={14}/>{busyAction==='parallel-demo-campaign'?'Creating…':'Create parallel demo campaign'}</button>
+        </div>
+        <small>After creating it, press Start campaign. Open Experiments to use Confirm sample loaded and Simulate completion on the DEMO-PC tasks. Completing either first task should release its instrument to the waiting experiment.</small>
        </section>
        {selected&&<section className="panel selected-campaign">
         <div className="campaign-card-head"><div><small>Selected campaign</small><h3>{selected.name}</h3><small>{selected.source_campaign_id||selected.campaign_id} · Run {selected.run_number||1} · {selected.campaign_id}</small></div><Pill value={niceStatus(selected.status)}/></div>
