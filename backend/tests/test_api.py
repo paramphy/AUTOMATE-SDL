@@ -931,6 +931,7 @@ def test_existing_output_stop_leaves_files_and_does_not_issue_instruction(monkey
         previous_file = output / "previous_measurement.txt"
 
         orchestration.resolve_output_conflict(db, experiment, "stop")
+        db.flush()
 
         assert task.status == "cancelled"
         assert orchestration.has_output_conflict_marker(task)
