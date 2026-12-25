@@ -389,6 +389,19 @@ export default function App(){
     {loading?<div className="loading">Connecting to AUTOMATE SDL…</div>:<>
      {error&&<div className="error refresh-error"><AlertCircle/><div><b>Could not refresh live data</b><p>{error}</p></div><button onClick={()=>void load()}>Retry</button></div>}
      {notice&&<div className="notice action-notice"><AlertCircle/><div>{notice}</div></div>}
+     {outputConflict&&<div className="output-conflict-backdrop" role="presentation">
+      <section className="output-conflict-dialog" role="alertdialog" aria-modal="true" aria-labelledby="output-conflict-title">
+       <div className="failure-heading"><AlertCircle size={18}/><b>Existing experiment output detected</b></div>
+       <h2 id="output-conflict-title">{outputConflict.experiment_name}</h2>
+       <p>The next task, <b>{outputConflict.task_name}</b>, needs to write to an output folder that already exists.</p>
+       <code>{outputConflict.destination}</code>
+       <p className="output-conflict-help">Replace moves the existing folder to a backup beside it, then issues the task using the same destination. The previous files are preserved. Stop leaves the existing output untouched and does not issue this task.</p>
+       <div className="failure-actions">
+        <button className="action primary" disabled={busyAction.startsWith('output-conflict:')} onClick={()=>void resolveOutputConflict('replace')}>Replace existing output and continue</button>
+        <button className="action danger" disabled={busyAction.startsWith('output-conflict:')} onClick={()=>void resolveOutputConflict('stop')}>Stop this experiment</button>
+       </div>
+      </section>
+     </div>}
      <Routes>
       <Route path="/" element={<>
        <PageHeading title="Laboratory overview" description="Campaign status, execution progress, and instrument health." aside={<small>Updated {updated?.toLocaleTimeString()||'—'}</small>}/>
@@ -443,8 +456,10 @@ export default function App(){
          <small>{selected.current_failure.task_id} · {selected.current_failure.status}</small>
          <p>{selected.current_failure.error||'The station reported a failure without an error description.'}</p>
          <div className="failure-actions">
-          <button className="action primary" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'retry:'+selected.current_failure!.experiment_id)}><RotateCcw size={13}/> Retry experiment</button>
-          <button className="action" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'skip:'+selected.current_failure!.experiment_id)}><SkipForward size={13}/> Skip experiment</button>
+          {selected.current_failure.kind!=='output_conflict'&&<>
+           <button className="action primary" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'retry:'+selected.current_failure!.experiment_id)}><RotateCcw size={13}/> Retry experiment</button>
+           <button className="action" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'skip:'+selected.current_failure!.experiment_id)}><SkipForward size={13}/> Skip experiment</button>
+          </>}
           <button className="action danger" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'stop')}>Stop campaign</button>
          </div>
         </div>}
@@ -461,7 +476,9 @@ export default function App(){
         </div>}
         <div className="dashboard-section-heading"><div><h3>Campaign experiments</h3><p>Manifest order · page size 10.</p></div></div>
         <div className="campaign-experiment-list">{allCampaignExperiments.map(item=><div className="campaign-experiment-row" key={item.experiment_id}>
-         <div><b>{item.name||item.source_experiment_id||item.experiment_id}</b><small>{item.source_experiment_id||item.experiment_id} · Experiment {item.campaign_order}</small></div><Pill value={niceStatus(item.status)}/>
+         <div><b>{item.name||item.source_experiment_id||item.experiment_id}</b><small>{item.source_experiment_id||item.experiment_id} · Experiment {item.campaign_order}</small></div>
+         <Pill value={niceStatus(item.status)}/>
+         {['stopped','aborted'].includes(normalized(item.status))&&<button className="action" disabled={!!busyAction||normalized(selected.status)==='stopped'} onClick={()=>void reopenCampaignExperiment(selected.campaign_id,item.experiment_id)}>Reopen</button>}
         </div>)}</div>
         {campaignPage&&<Pagination offset={campaignPage.offset} limit={campaignPage.limit} total={campaignPage.total} onChange={setCampaignOffset}/>}
        </section>}
@@ -480,7 +497,7 @@ export default function App(){
         {yamlFile&&<small>Selected: {yamlFile.name}</small>}
         <div className="demo-controls"><div><b>Test without laboratory hardware</b><small>Creates a software-only demo station and two-step experiment.</small></div><button className="action" disabled={!!busyAction} onClick={()=>void createDemo()}><Cpu size={14}/> Create demo experiment</button></div>
        </section>
-       <div className="experiment-stack">{experiments.map(e=><ExperimentCard key={e.experiment_id} experiment={e} actionBusy={busyAction} onStandaloneControl={standaloneControl} onDemoTaskAction={demoTaskAction}/>)}
+       <div className="experiment-stack">{experiments.map(e=><ExperimentCard key={e.experiment_id} experiment={e} actionBusy={busyAction} onStandaloneControl={standaloneControl} onStandaloneRetry={standaloneRetry} onDemoTaskAction={demoTaskAction}/>)}
         {!experiments.length&&<section className="panel"><Empty>No experiments in this page.</Empty></section>}
        </div>
        <Pagination offset={experimentOffset} limit={PAGE_SIZE} total={experimentTotal} onChange={setExperimentOffset}/>
