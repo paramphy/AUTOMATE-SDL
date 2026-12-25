@@ -6,6 +6,7 @@ from app import models  # noqa: F401
 COLUMNS = {
     "campaigns": {
         "execution_order": "TEXT", "current_experiment_id": "VARCHAR(140)",
+        "source_campaign_id": "VARCHAR(100)", "run_number": "INTEGER NOT NULL DEFAULT 1",
         "failure_policy": "VARCHAR(30) NOT NULL DEFAULT 'pause'", "stop_reason": "TEXT",
     },
     "experiments": {
@@ -30,6 +31,9 @@ def ensure_schema():
             for name, sql_type in columns.items():
                 if name not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}"))
+        # Backfill source identities for campaigns imported before reruns were supported.
+        conn.execute(text("UPDATE campaigns SET source_campaign_id = campaign_id WHERE source_campaign_id IS NULL OR source_campaign_id = '''"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_campaigns_source_campaign_id ON campaigns (source_campaign_id)"))
         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_tasks_task_id ON tasks (task_id)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_tasks_instrument_id ON tasks (instrument_id)"))
         conn.execute(text("CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"))
