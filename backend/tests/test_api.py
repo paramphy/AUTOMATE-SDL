@@ -541,6 +541,8 @@ def _campaign_import_test_config():
 def test_import_descriptive_campaign_and_experiment_paths_without_changing_runtime_ids(
     tmp_path, monkeypatch
 ):
+    from pathlib import Path
+
     from app import services_orchestration as orchestration
     from app.api.v1.endpoints import campaigns as campaign_api
     from app.api.v1.endpoints.campaigns import CampaignImport
@@ -641,6 +643,8 @@ def test_campaign_folder_discovery_exposes_folder_name_and_stable_campaign_id(
 
 
 def test_legacy_id_named_campaign_layout_remains_importable(tmp_path, monkeypatch):
+    from pathlib import Path
+
     from app.api.v1.endpoints import campaigns as campaign_api
     from app.api.v1.endpoints.campaigns import CampaignImport
     from app.models import Experiment
