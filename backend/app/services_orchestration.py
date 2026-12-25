@@ -80,10 +80,15 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
         if not technique: continue
         key=_normal(technique)
         route_key = 'thorcam' if key == 'thorlabs_camera' else key
-        machine=routes.get(route_key) or routes.get(key)
+        demo_machine_override = (
+            item.get('machine_id')
+            if key.startswith('demo_') and cfg.get('settings', {}).get('demo_mode_enabled', False)
+            else None
+        )
+        machine=demo_machine_override or routes.get(route_key) or routes.get(key)
         if not machine:
             raise ValueError(f"No station route configured for characterization technique '{technique}'. Add it to routes in orchestration_config.yaml.")
-        params={k:v for k,v in item.items() if k not in ('technique','enabled', 'experiment_name', 'experiment_type', 'sample_id', 'operator_instructions', 'instrument_id')}
+        params={k:v for k,v in item.items() if k not in ('technique','enabled', 'machine_id', 'experiment_name', 'experiment_type', 'sample_id', 'operator_instructions', 'instrument_id')}
         if key in ('thorcam', 'thorlabs_camera'):
             # ThorCam captures RGB images; its station consumes exposure_ms and gain.
             params.setdefault('exposure_ms', 500.0)
@@ -621,7 +626,11 @@ def _refresh_demo_heartbeats():
     if not load_config().get('settings', {}).get('demo_mode_enabled', False): return
     now=utcnow().isoformat(); hb=SHARED_ROOT / HEARTBEAT_DIRECTORY
     _atomic_json(hb/'machines'/'DEMO-PC.json', {'timestamp': now, 'alive': True})
-    _atomic_json(hb/'instruments'/'DEMO-INSTRUMENT.json', {'timestamp': now, 'alive': True})
+    for instrument_id in ('DEMO-INSTRUMENT', 'DEMO-INSTRUMENT-A', 'DEMO-INSTRUMENT-B'):
+        _atomic_json(
+            hb/'instruments'/f'{instrument_id}.json',
+            {'timestamp': now, 'alive': True},
+        )
 
 def _select_campaign_current(campaign: Campaign, ordered: list[Experiment]):
     """Keep the legacy current-experiment pointer useful with multiple active experiments.
@@ -668,6 +677,11 @@ def orchestration_tick():
         tasks=db.query(Task).all()
         for task in tasks:
             _sync_task_status(db, task)
+
+        # SessionLocal uses autoflush=False. Persist synchronized terminal task
+        # states to the transaction before checking instrument reservations,
+        # otherwise SQL reservation queries still see the previous active state.
+        db.flush()
 
         campaigns = db.query(Campaign).filter(Campaign.status.in_(['running', 'paused'])).all()
         campaign_experiment_ids = set()

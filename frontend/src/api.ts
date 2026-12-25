@@ -44,6 +44,7 @@ export const api={
   retry:(id:string)=>request<Experiment>(`/api/v1/experiments/${encodeURIComponent(id)}/retry`,{method:'POST'}),
   experimentOutputConflict:(id:string,decision:'replace'|'stop')=>request<Experiment>(`/api/v1/experiments/${encodeURIComponent(id)}/output-conflict`,{method:'POST',body:JSON.stringify({decision})}),
   setupDemo:()=>request<{message:string;machine_id:string;instrument_id:string;experiment_id:string}>('/api/v1/demo/setup',{method:'POST'}),
+  setupParallelDemoCampaign:()=>request<{message:string;campaign_id:string;experiment_ids:string[];instrument_ids:string[];parallel_task_count:number;waiting_experiment_id:string}>('/api/v1/demo/campaign',{method:'POST'}),
   confirmDemoTask:(id:string)=>request<{message:string}>(`/api/v1/demo/tasks/${encodeURIComponent(id)}/confirm`,{method:'POST'}),
   completeDemoTask:(id:string)=>request<{message:string}>(`/api/v1/demo/tasks/${encodeURIComponent(id)}/complete`,{method:'POST'})
 }

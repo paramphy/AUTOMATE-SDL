@@ -353,7 +353,7 @@ def test_campaign_scheduler_pipelines_experiments_across_instruments(monkeypatch
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
     from app.database.session import Base
-    from app.models import Campaign, Experiment, Task
+    from app.models import Campaign, Experiment, Machine, Task
     from app import services_orchestration as orchestration
 
     engine = create_engine("sqlite:///:memory:")
@@ -1146,6 +1146,127 @@ def test_campaign_reimport_replace_is_blocked_while_prior_station_task_is_active
         assert (old_root / "keep.txt").read_text(encoding="utf-8") == "active run output"
         assert list(old_root.parent.glob(f"{old_root.name}.backup-run*")) == []
         assert db.query(Campaign).count() == 1
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waiting_experiment(
+    tmp_path, monkeypatch
+):
+    from app import services_orchestration as orchestration
+    from app.api.v1.endpoints import campaigns as campaign_api
+    from app.api.v1.endpoints import demo as demo_api
+    from app.models import Campaign, Experiment, Machine, Task
+
+    engine, db = _reservation_test_session()
+    config = {
+        "routes": {"demo_measurement": "DEMO-PC"},
+        "operations": {"demo_measurement": "demo_measurement"},
+        "stations": {
+            "DEMO-PC": {
+                "name": "Demo Machine",
+                "instruments": [
+                    "DEMO-INSTRUMENT",
+                    "DEMO-INSTRUMENT-A",
+                    "DEMO-INSTRUMENT-B",
+                ],
+            }
+        },
+        "settings": {"demo_mode_enabled": True},
+    }
+    monkeypatch.setattr(demo_api, "APP_CONFIG", config)
+    monkeypatch.setattr(demo_api, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(orchestration, "load_config", lambda: config)
+    monkeypatch.setattr(orchestration, "SessionLocal", lambda: db)
+
+    try:
+        created = demo_api.setup_parallel_demo_campaign(db)
+        campaign_id = created["campaign_id"]
+        campaign_api.start_campaign(campaign_id, db)
+
+        # Two different virtual instruments allow the first two experiments
+        # to receive tasks in the same scheduler tick; experiment 3 contends
+        # for instrument A and must wait.
+        orchestration.orchestration_tick()
+        tasks = db.query(Task).order_by(Task.id).all()
+        assert len(tasks) == 2
+        assert {task.instrument_id for task in tasks} == {
+            "DEMO-INSTRUMENT-A",
+            "DEMO-INSTRUMENT-B",
+        }
+        assert all(task.status == "pending" for task in tasks)
+
+        for task in tasks:
+            demo_api.confirm_demo_task(task.task_id, db)
+        orchestration.orchestration_tick()
+        running_tasks = (
+            db.query(Task)
+            .filter(Task.status == "running")
+            .order_by(Task.id)
+            .all()
+        )
+        assert len(running_tasks) == 2
+
+        # Completing experiment 1 frees instrument A. The waiting third
+        # experiment receives A while experiment 2 continues to hold B.
+        first_task = next(
+            task for task in running_tasks if task.instrument_id == "DEMO-INSTRUMENT-A"
+        )
+        second_task = next(
+            task for task in running_tasks if task.instrument_id == "DEMO-INSTRUMENT-B"
+        )
+        first_experiment_id = first_task.experiment_id
+        demo_api.complete_demo_task(first_task.task_id, db)
+        completion_status = orchestration._read_json(orchestration._status_file(first_task))
+        assert completion_status and completion_status["state"] == "completed"
+        orchestration.orchestration_tick()
+        assert db.query(Task).filter_by(task_id=first_task.task_id).one().status == "completed"
+
+        campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).one()
+        experiments = (
+            db.query(Experiment)
+            .filter(Experiment.campaign_id == campaign.id)
+            .order_by(Experiment.campaign_order)
+            .all()
+        )
+        tasks = db.query(Task).order_by(Task.id).all()
+        third_experiment = experiments[2]
+        demo_machine = db.query(Machine).filter_by(machine_id="DEMO-PC").one()
+        instrument_available = orchestration._instrument_is_available(
+            db, "DEMO-INSTRUMENT-A", demo_machine.id
+        )
+
+        assert campaign.status == "running", (
+            f"Campaign stopped scheduling: {campaign.status}; "
+            f"experiments={[ (exp.experiment_id, exp.status, exp.current_step_index) for exp in experiments ]}; "
+            f"tasks={[ (task.instrument_id, task.status) for task in tasks ]}"
+        )
+        assert third_experiment.status == "running", (
+            f"Waiting experiment status is {third_experiment.status}"
+        )
+        assert not instrument_available, (
+            "The waiting experiment should reserve instrument A immediately after hand-off."
+        )
+        assert len(tasks) == 3
+        third_task = tasks[-1]
+        assert experiments[0].id == first_experiment_id
+        assert experiments[0].status == "completed"
+        assert second_task.status == "running"
+        assert third_task.experiment_id == experiments[2].id
+        assert third_task.instrument_id == "DEMO-INSTRUMENT-A"
+        assert third_task.status == "pending"
+
+        # The new task can start while experiment 2 remains active on B.
+        demo_api.confirm_demo_task(third_task.task_id, db)
+        orchestration.orchestration_tick()
+        assert (
+            db.query(Task)
+            .filter(Task.status == "running")
+            .count()
+            == 2
+        )
     finally:
         db.close()
         engine.dispose()
