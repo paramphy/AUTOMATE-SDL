@@ -770,8 +770,9 @@ def reopen_campaign_experiment(campaign_id: str, experiment_id: str, db: Session
         campaign.status = "paused"
     exp.status = "paused" if campaign.status == "paused" else "running"
     exp.control_command = "resume" if exp.status == "running" else "pause"
-    if exp.retry_step_index is None:
-        exp.retry_step_index = max(0, exp.current_step_index - 1)
+    # Do not rewind current_step_index here. If the last issued task is still
+    # active, the scheduler waits for it; if it completed, the next step follows.
+    # A retry index is set only by an explicit Retry action or output-conflict Stop.
     if campaign.status == "needs_attention":
         # Keep the other operator decision visible; this experiment will resume
         # once that decision is resolved.
