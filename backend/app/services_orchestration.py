@@ -679,6 +679,10 @@ def orchestration_tick():
                     exp.status = 'running'
                 if exp.status == 'running':
                     _create_next_task(db, exp)
+                # A conflict discovered during this tick is an operator gate for
+                # the whole campaign. Do not issue later experiment tasks in this tick.
+                if campaign.status == 'needs_attention':
+                    break
 
             if all(exp.status in ('completed', 'skipped', 'stopped', 'aborted') for exp in ordered):
                 campaign.status = 'completed'
