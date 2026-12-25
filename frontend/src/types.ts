@@ -6,7 +6,7 @@ export type OutputConflict = {code:'output_exists'|'output_check_failed';message
 export type Experiment = {id:number;experiment_id:string;source_experiment_id?:string|null;campaign_id?:string|null;campaign_order?:number|null;name:string;status:string;control_command:string;current_step_index:number;created_at?:string|null;planned_steps?:PlannedStep[];tasks:Task[];output_conflict?:OutputConflict|null;current_failure?:{task_id:string;task_name:string;error?:string|null;status:string;output_conflict?:OutputConflict|null}|null}
 export type PaginatedExperiments = {total:number;offset:number;limit:number;experiments:Experiment[]}
 export type CampaignExperiment = {experiment_id:string;source_experiment_id?:string|null;name:string;status:string;campaign_order:number}
-export type CampaignFailure = {experiment_id:string;source_experiment_id?:string|null;experiment_name?:string|null;task_id:string;step_id?:string|null;task_name:string;error?:string|null;status:string}
+export type CampaignFailure = {experiment_id:string;source_experiment_id?:string|null;experiment_name?:string|null;task_id:string;step_id?:string|null;task_name:string;error?:string|null;status:string;output_conflict?:OutputConflict|null}
 export type Campaign = {
   id:number;campaign_id:string;name:string;description?:string|null;status:string;
   current_experiment_id?:string|null;current_experiment?:CampaignExperiment|null;current_experiment_detail?:Experiment|null;
