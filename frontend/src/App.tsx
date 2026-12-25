@@ -158,7 +158,7 @@ function CampaignControls({campaign,busy,onAction}:{campaign:Campaign;busy:boole
  </div>
 }
 
-function CampaignSummaryCard(function CampaignSummaryCard({campaign,busy,onAction,onSelect,showExperimentDetails=true,showWorkflow=true}:{campaign:Campaign;busy:boolean;onAction:(id:string,action:string)=>void;onSelect:(id:string)=>void;showExperimentDetails?:boolean;showWorkflow?:boolean}){
+function CampaignSummaryCard({campaign,busy,onAction,onSelect,showExperimentDetails=true,showWorkflow=true}:{campaign:Campaign;busy:boolean;onAction:(id:string,action:string)=>void;onSelect:(id:string)=>void;showExperimentDetails?:boolean;showWorkflow?:boolean}){
  const counts=campaign.counts
  const progress=counts.total?Math.round(counts.completed/counts.total*100):0
  const failed=campaign.current_failure
@@ -299,7 +299,7 @@ export default function App(){
   finally{setBusyAction('')}
  }
 
- async function importCampaign( async function importCampaign(){
+ async function importCampaign(){
   const id=campaignIdInput.trim()
   if(!id){setNotice('Select a Campaign Manager campaign folder.');return}
   setBusyAction('campaign-import');setNotice('')
@@ -347,7 +347,7 @@ export default function App(){
   finally{setBusyAction('')}
  }
 
- async function standaloneImport( async function standaloneImport(){
+ async function standaloneImport(){
   if(!yamlFile)return
   setBusyAction('standalone-import');setNotice('')
   try{await api.importExperiment(await yamlFile.text());setYamlFile(null);setNotice('Standalone experiment imported.');await load()}
