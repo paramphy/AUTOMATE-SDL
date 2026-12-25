@@ -13,6 +13,7 @@ from app.database.session import get_db
 from app.models import Campaign, Experiment, Task, TaskEvent
 from app.services_orchestration import (
     SHARED_ROOT,
+    has_output_conflict_marker,
     is_output_conflict_task,
     output_conflict_message,
     parse_experiment_yaml,
@@ -640,7 +641,10 @@ def reopen_campaign(campaign_id: str, db: Session = Depends(get_db)):
         )
         if latest_task and (
             is_output_conflict_task(latest_task)
-            or latest_task.status in ("failed", "blocked", "cancelled")
+            or (
+                latest_task.status in ("failed", "blocked", "cancelled")
+                and not has_output_conflict_marker(latest_task)
+            )
         ):
             exp.status = "needs_attention"
             if needs_attention is None:
