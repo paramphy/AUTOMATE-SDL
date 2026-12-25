@@ -24,7 +24,7 @@ export const api={
   campaignFolders:()=>request<CampaignFolder[]>('/api/v1/campaigns/folders'),
   campaignExperiments:(id:string,offset=0,limit=10)=>request<CampaignExperimentsPage>(`/api/v1/campaigns/${encodeURIComponent(id)}/experiments?offset=${offset}&limit=${limit}`),
   tasks:()=>request<Task[]>('/api/v1/tasks'),
-  importCampaign:(campaign_id:string)=>request<Campaign>('/api/v1/campaigns/import',{method:'POST',body:JSON.stringify({campaign_id})}),
+  importCampaign:(campaign_folder:string)=>request<Campaign>('/api/v1/campaigns/import',{method:'POST',body:JSON.stringify({campaign_folder})}),
   campaignStart:(id:string)=>request<Campaign>(`/api/v1/campaigns/${encodeURIComponent(id)}/start`,{method:'POST'}),
   campaignPause:(id:string)=>request<Campaign>(`/api/v1/campaigns/${encodeURIComponent(id)}/pause`,{method:'POST'}),
   campaignResume:(id:string)=>request<Campaign>(`/api/v1/campaigns/${encodeURIComponent(id)}/resume`,{method:'POST'}),
