@@ -23,6 +23,10 @@ from app.core.config import APP_CONFIG
 
 router = APIRouter()
 
+class OutputConflictResolution(BaseModel):
+    decision: str
+
+
 def _campaign_root() -> Path:
     return Path(APP_CONFIG.get("paths", {}).get("campaigns_root") or SHARED_ROOT).expanduser()
 
@@ -602,6 +606,7 @@ def stop_campaign(campaign_id: str, db: Session = Depends(get_db)):
         # it so its temporary instrument reservation is released on Stop.
         if is_output_conflict_task(latest_task):
             latest_task.status = "cancelled"
+            exp.retry_step_index = max(0, exp.current_step_index - 1)
             db.add(TaskEvent(
                 task_id=latest_task.id,
                 event_type="output_conflict_cancelled_by_campaign_stop",
@@ -774,10 +779,6 @@ def reopen_campaign_experiment(campaign_id: str, experiment_id: str, db: Session
     _set_campaign_pointer(db, campaign)
     db.commit()
     return serialize_campaign(campaign, db)
-
-
-class OutputConflictResolution(BaseModel):
-    decision: str
 
 
 @router.post("/{campaign_id}/experiments/{experiment_id}/skip")
