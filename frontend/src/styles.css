@@ -153,3 +153,17 @@
 .instrument-health-detail{white-space:normal;max-width:360px;min-width:180px;overflow-wrap:anywhere;font-size:10px;color:#77869a;line-height:1.45}
 .pill.unavailable{background:#fff5e5;color:#9b6c18}
 .pill.unknown{background:#eff2f5;color:#7f8b9a}
+
+
+/* Operator decision dialog for an existing experiment output destination */
+.output-conflict-backdrop{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(19,31,48,.48);backdrop-filter:blur(2px)}
+.output-conflict-modal{width:min(520px,100%);padding:24px;background:#fff;border:1px solid #f0d7d4;border-radius:14px;box-shadow:0 22px 70px rgba(22,37,58,.28);color:#394a61}
+.output-conflict-icon{display:flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:12px;background:#fff0ef;color:#bd4949;margin-bottom:13px}
+.output-conflict-modal h2{font:700 17px Manrope;color:#34445a;margin:0 0 12px}
+.output-conflict-modal p{font:12px/1.55 'DM Sans';color:#65748a;margin:7px 0;overflow-wrap:anywhere}
+.output-conflict-modal code{display:block;padding:10px 12px;margin:12px 0;background:#f5f7fa;border:1px solid #e7edf3;border-radius:7px;color:#43536a;font-size:11px;overflow-wrap:anywhere}
+.output-conflict-note{padding:10px 12px;background:#f5f8fc;border-radius:7px;color:#65748a;font:11px/1.5 'DM Sans';margin:13px 0}
+.output-conflict-actions{display:flex;gap:9px;flex-wrap:wrap;margin:15px 0 7px}
+.output-conflict-actions .action{flex:1;justify-content:center;min-height:38px}
+.output-conflict-actions .action.danger{background:#fff0ef;color:#b64b4b;border-color:#f0d7d4}
+.output-conflict-modal>small{display:block;color:#929eae;font:10px/1.5 'DM Sans';margin-top:8px}
