@@ -678,6 +678,11 @@ def orchestration_tick():
         for task in tasks:
             _sync_task_status(db, task)
 
+        # SessionLocal uses autoflush=False. Persist synchronized terminal task
+        # states to the transaction before checking instrument reservations,
+        # otherwise SQL reservation queries still see the previous active state.
+        db.flush()
+
         campaigns = db.query(Campaign).filter(Campaign.status.in_(['running', 'paused'])).all()
         campaign_experiment_ids = set()
         for campaign in campaigns:
