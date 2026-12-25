@@ -247,17 +247,27 @@ def _manifest_experiment_entries(manifest: dict):
         return normalized
 
     experiment_ids = manifest.get("experiment_ids") or []
+    experiment_names = manifest.get("experiment_names") or []
     if not isinstance(experiment_ids, list) or not experiment_ids:
         raise ValueError("Generation manifest contains no experiments or experiment_ids.")
-    return [
-        {
+    if not isinstance(experiment_names, list):
+        experiment_names = []
+    normalized = []
+    for index, experiment_id in enumerate(experiment_ids):
+        normalized.append({
             "experiment_id": experiment_id,
-            "experiment_name": None,
-            "directory": str(experiment_id),
+            "experiment_name": (
+                experiment_names[index]
+                if index < len(experiment_names) and experiment_names[index]
+                else None
+            ),
+            # Older/newer transitional manifests may omit the directory map.
+            # The importer then checks the stable ID directory followed by
+            # the descriptive name directory.
+            "directory": None,
             "setup_file": "experiment_setup.yaml",
-        }
-        for experiment_id in experiment_ids
-    ]
+        })
+    return normalized
 
 
 def _safe_experiment_setup(experiments_root: Path, directory: str, setup_file: str) -> Path:
@@ -327,13 +337,36 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
                 raise ValueError(f"Generation manifest contains duplicate experiment ID: {source_id}")
             source_ids.add(source_id)
 
-            directory = str(entry.get("directory") or source_id).strip()
             setup_file = str(entry.get("setup_file") or "experiment_setup.yaml").strip()
+            declared_directory = str(entry.get("directory") or "").strip()
+            if declared_directory:
+                directory_candidates = [declared_directory]
+            else:
+                directory_candidates = [source_id]
+                if entry.get("experiment_name"):
+                    directory_candidates.append(str(entry["experiment_name"]).strip())
+
+            source_path = None
+            directory = None
+            directory_errors = []
+            for candidate_directory in directory_candidates:
+                try:
+                    source_path = _safe_experiment_setup(
+                        experiments_root, candidate_directory, setup_file
+                    )
+                    directory = candidate_directory
+                    break
+                except ValueError as exc:
+                    directory_errors.append(str(exc))
+            if source_path is None or directory is None:
+                detail = "; ".join(directory_errors)
+                raise ValueError(
+                    f"Could not resolve setup directory for experiment {source_id}: {detail}"
+                )
             if directory in directories:
                 raise ValueError(f"Generation manifest maps more than one experiment to directory: {directory}")
             directories.add(directory)
 
-            source_path = _safe_experiment_setup(experiments_root, directory, setup_file)
             source_yaml = source_path.read_text(encoding="utf-8")
             doc = yaml.safe_load(source_yaml) or {}
             if not isinstance(doc, dict):
