@@ -126,13 +126,13 @@ function ExperimentCard({experiment,actionBusy,onStandaloneControl,onStandaloneR
  </section>
 }
 
-function CampaignControls({campaign,busy,onAction}:{campaign:Campaign;busy:boolean;onAction:(id:string,action:'start'|'pause'|'resume'|'stop'|'reopen')=>void}){
+function CampaignControls({campaign,busy,onAction}:{campaign:Campaign;busy:boolean;onAction:(id:string,action:'start'|'pause'|'resume'|'stop'|'restart')=>void}){
  const state=normalized(campaign.status)
  return <div className="campaign-actions">
   <button className="action primary" disabled={busy||state!=='imported'} onClick={()=>onAction(campaign.campaign_id,'start')}><Play size={13}/> Start campaign</button>
   <button className="action" disabled={busy||state!=='running'} onClick={()=>onAction(campaign.campaign_id,'pause')}><Pause size={13}/> Pause</button>
   <button className="action primary" disabled={busy||state!=='paused'} onClick={()=>onAction(campaign.campaign_id,'resume')}><Play size={13}/> Resume</button>
-  {(state==='stopped'||state==='aborted')&&<button className="action primary" disabled={busy} onClick={()=>onAction(campaign.campaign_id,'reopen')}><Play size={13}/> Reopen</button>}
+  {(state==='stopped'||state==='aborted')&&<button className="action primary" disabled={busy} onClick={()=>onAction(campaign.campaign_id,'restart')}><Play size={13}/> Restart campaign</button>}
   <button className="action danger" disabled={busy||['completed','stopped'].includes(state)} onClick={()=>onAction(campaign.campaign_id,'stop')}><Square size={12}/> Stop campaign</button>
  </div>
 }
@@ -143,7 +143,7 @@ function CampaignSummaryCard({campaign,busy,onAction,onSelect,showExperimentDeta
  const current=campaign.current_experiment
  return <section className="panel campaign-card">
   <div className="campaign-card-head">
-   <div><h3>{campaign.name}</h3><small>{campaign.campaign_id}</small></div>
+   <div><h3>{campaign.name}</h3><small>{campaign.source_campaign_id||campaign.campaign_id} · Run {campaign.run_number||1} · {campaign.campaign_id}</small></div>
    <Pill value={niceStatus(campaign.status)}/>
   </div>
   {campaign.description&&<p>{campaign.description}</p>}
@@ -198,6 +198,7 @@ export default function App(){
  const [selectedCampaign,setSelectedCampaign]=useState('')
  const [campaignOffset,setCampaignOffset]=useState(0)
  const [campaignIdInput,setCampaignIdInput]=useState('')
+ const [outputPolicy,setOutputPolicy]=useState<'new_folder'|'replace_existing'>('new_folder')
  const [yamlFile,setYamlFile]=useState<File|null>(null)
  const [notice,setNotice]=useState('')
  const [error,setError]=useState('')
@@ -251,7 +252,7 @@ export default function App(){
   try{
    const folders=await api.campaignFolders()
    setCampaignFolders(folders)
-   setCampaignIdInput(current=>current&&folders.some(folder=>folder.folder_name===current&&!folder.is_imported)?current:(folders.find(folder=>!folder.is_imported)?.folder_name||''))
+   setCampaignIdInput(current=>current&&folders.some(folder=>folder.folder_name===current)?current:(folders[0]?.folder_name||''))
   }catch(err){
    setCampaignFoldersError(err instanceof Error?err.message:'Could not load campaign folders.')
   }finally{
@@ -296,8 +297,8 @@ export default function App(){
   if(!id){setNotice('Select a Campaign Manager campaign folder.');return}
   setBusyAction('campaign-import');setNotice('')
   try{
-   const campaign=await api.importCampaign(id)
-   setCampaignIdInput('');setNotice('Imported campaign '+campaign.name+' with '+campaign.counts.total+' experiments.')
+   const campaign=await api.importCampaign(id,outputPolicy)
+   setCampaignIdInput('');setNotice('Imported '+campaign.name+' (run '+(campaign.run_number||1)+') with '+campaign.counts.total+' experiments. '+(outputPolicy==='new_folder'?'A new data folder will be used.':'Previous experiment folders were backed up and their paths will be reused.'))
    setSelectedCampaign(campaign.campaign_id);setCampaignOffset(0);await load();await loadCampaignFolders()
   }catch(err){setNotice(err instanceof Error?err.message:'Campaign import failed.')}
   finally{setBusyAction('')}
@@ -429,20 +430,25 @@ export default function App(){
       <Route path="/campaigns" element={<>
        <PageHeading title="Campaign manager" description="Import a complete Campaign Manager output folder and execute its experiments sequentially." aside={<Pill value={campaigns.length+' campaigns'}/>}/>
        <section className="panel import-panel">
-        <h3><Upload size={15}/> Import Campaign Manager campaign</h3>
-        <p>Choose a campaign folder from the configured shared-storage directory. AUTOMATE SDL reads its campaign master, generation manifest, and experiment setup files.</p>
+        <h3><Upload size={15}/> Import / re-import Campaign Manager campaign</h3>
+        <p>Choose any campaign folder, including campaigns imported previously. Each import creates a separate execution record.</p>
         {campaignFoldersError&&<p className="control-hint">{campaignFoldersError}</p>}
         <div className="import-controls">
          <label className="control-hint" htmlFor="campaign-folder-select">Campaign folder (descriptive name)</label>
-         <select id="campaign-folder-select" className="text-input" value={campaignIdInput} disabled={campaignFoldersLoading||!campaignFolders.some(folder=>!folder.is_imported)} onChange={e=>setCampaignIdInput(e.target.value)}>
+         <select id="campaign-folder-select" className="text-input" value={campaignIdInput} disabled={campaignFoldersLoading||campaignFolders.length===0} onChange={e=>setCampaignIdInput(e.target.value)}>
           <option value="">{campaignFoldersLoading?'Loading campaign folders…':'Select a campaign folder'}</option>
-          {campaignFolders.map(folder=><option key={folder.folder_name} value={folder.folder_name} disabled={folder.is_imported}>{folder.campaign_name} · {folder.folder_name} [{folder.campaign_id}]{folder.is_imported?' (already imported)':''}</option>)}
+          {campaignFolders.map(folder=><option key={folder.folder_name} value={folder.folder_name}>{folder.campaign_name} · {folder.folder_name} [{folder.campaign_id}]{folder.is_imported?' · previously imported ('+folder.imported_runs+' runs)':''}</option>)}
+         </select>
+         <label className="control-hint" htmlFor="campaign-output-policy">Experimental data handling</label>
+         <select id="campaign-output-policy" className="text-input" value={outputPolicy} onChange={e=>setOutputPolicy(e.target.value as 'new_folder'|'replace_existing')}>
+          <option value="new_folder">Create a new data folder — keep previous results</option>
+          <option value="replace_existing">Reuse latest data folder — back up previous results first</option>
          </select>
          <button className="action" type="button" title="Refresh campaign folders" disabled={campaignFoldersLoading} onClick={()=>void loadCampaignFolders()}><RefreshCw size={14}/> Refresh folders</button>
-         <button className="action primary" disabled={!campaignFolders.some(folder=>folder.folder_name===campaignIdInput&&!folder.is_imported)||busyAction==='campaign-import'} onClick={()=>void importCampaign()}><Upload size={14}/>{busyAction==='campaign-import'?'Importing…':'Import campaign'}</button>
+         <button className="action primary" disabled={!campaignFolders.some(folder=>folder.folder_name===campaignIdInput)||busyAction==='campaign-import'} onClick={()=>void importCampaign()}><Upload size={14}/>{busyAction==='campaign-import'?'Importing…':'Import / re-import'}</button>
         </div>
         {!campaignFoldersLoading&&!campaignFoldersError&&!campaignFolders.length&&<small>No eligible campaign folders found under the configured campaigns_root.</small>}
-        <small>Only folders containing the required campaign files are listed. Already imported campaigns cannot be imported again.</small>
+        <small>When reusing data, the previous run's experiment folders are moved to timestamp/run-specific backup folders. Replacement is blocked while older station tasks are active.</small>
        </section>
        {selected&&<section className="panel selected-campaign">
         <div className="campaign-card-head"><div><small>Selected campaign</small><h3>{selected.name}</h3><small>{selected.campaign_id}</small></div><Pill value={niceStatus(selected.status)}/></div>
