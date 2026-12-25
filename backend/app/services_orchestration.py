@@ -66,7 +66,7 @@ OUTPUT_CONFLICT_CODES = {"output_exists", "output_check_failed"}
 
 def output_conflict_details(task: Task | None) -> dict[str, Any] | None:
     """Decode the structured error stored on an unissued output-conflict task."""
-    if task is None or task.status != "blocked" or not task.error:
+    if task is None or task.status not in ("blocked", "cancelled") or not task.error:
         return None
     try:
         details = json.loads(task.error)
