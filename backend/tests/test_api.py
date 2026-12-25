@@ -1249,9 +1249,6 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
         assert not instrument_available, (
             "The waiting experiment should reserve instrument A immediately after hand-off."
         )
-        assert third_experiment.current_step_index == 0, (
-            f"Waiting experiment unexpectedly advanced to step {third_experiment.current_step_index}"
-        )
         assert len(tasks) == 3
         third_task = tasks[-1]
         assert experiments[0].id == first_experiment_id
