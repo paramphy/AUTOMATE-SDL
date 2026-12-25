@@ -1180,6 +1180,29 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
     monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
     monkeypatch.setattr(orchestration, "load_config", lambda: config)
     monkeypatch.setattr(orchestration, "SessionLocal", lambda: db)
+    scheduler_calls = []
+    original_create_next_task = orchestration._create_next_task
+
+    def track_create_next_task(session, experiment):
+        before = {
+            "experiment_id": experiment.experiment_id,
+            "status": experiment.status,
+            "current_step_index": experiment.current_step_index,
+            "retry_step_index": experiment.retry_step_index,
+            "existing_tasks": [
+                task.status
+                for task in session.query(Task)
+                .filter(Task.experiment_id == experiment.id)
+                .order_by(Task.id)
+                .all()
+            ],
+        }
+        original_create_next_task(session, experiment)
+        before["after_status"] = experiment.status
+        before["after_step_index"] = experiment.current_step_index
+        scheduler_calls.append(before)
+
+    monkeypatch.setattr(orchestration, "_create_next_task", track_create_next_task)
 
     try:
         created = demo_api.setup_parallel_demo_campaign(db)
@@ -1250,7 +1273,14 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
             f"Instrument A still appears reserved: "
             f"{[(task.instrument_id, task.status) for task in db.query(Task).all()]}"
         )
-        assert len(tasks) == 3
+        assert third_experiment.current_step_index == 0, (
+            f"Waiting experiment unexpectedly advanced to step {third_experiment.current_step_index}"
+        )
+        assert any(
+            call["experiment_id"] == third_experiment.experiment_id
+            for call in scheduler_calls
+        ), f"Scheduler did not visit waiting experiment: {scheduler_calls}"
+        assert len(tasks) == 3, f"Scheduler calls: {scheduler_calls}"
         third_task = tasks[-1]
         assert experiments[0].id == first_experiment_id
         assert experiments[0].status == "completed"
