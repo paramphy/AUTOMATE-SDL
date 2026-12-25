@@ -303,7 +303,7 @@ export default function App(){
   setBusyAction('campaign-import');setNotice('')
   try{
    const campaign=await api.importCampaign(id,outputPolicy)
-   setCampaignIdInput('');setNotice('Imported '+campaign.name+' (run '+(campaign.run_number||1)+') with '+campaign.counts.total+' experiments. '+(outputPolicy==='new_folder'?'A new data folder will be used.':'Previous experiment folders were backed up and their paths will be reused.'))
+   setCampaignIdInput('');setNotice('Imported '+campaign.name+' (run '+(campaign.run_number||1)+') with '+campaign.counts.total+' experiments. '+(outputPolicy==='new_folder'?'A new data folder will be used.':campaign.run_number&&campaign.run_number>1?'Previous experiment folders were backed up and their paths will be reused.':'No previous run existed; the selected data policy uses the new run folder.'))
    setSelectedCampaign(campaign.campaign_id);setCampaignOffset(0);await load();await loadCampaignFolders()
   }catch(err){setNotice(err instanceof Error?err.message:'Campaign import failed.')}
   finally{setBusyAction('')}
@@ -377,7 +377,7 @@ export default function App(){
   finally{setBusyAction('')}
  }
 
- const campaignActionHandler=(id:string,action:'start'|'pause'|'resume'|'stop'|'reopen')=>void runCampaignAction(id,action)
+ const campaignActionHandler=(id:string,action:'start'|'pause'|'resume'|'stop'|'restart')=>void runCampaignAction(id,action)
  const selectCampaign=(id:string)=>{setSelectedCampaign(id);setCampaignOffset(0);window.scrollTo({top:0,behavior:'smooth'})}
  const selected=campaigns.find(c=>c.campaign_id===selectedCampaign)
  const allCampaignExperiments=campaignPage?.experiments||[]
