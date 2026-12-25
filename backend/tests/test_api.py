@@ -1219,7 +1219,10 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
         )
         first_experiment_id = first_task.experiment_id
         demo_api.complete_demo_task(first_task.task_id, db)
+        completion_status = orchestration._read_json(orchestration._status_file(first_task))
+        assert completion_status and completion_status["state"] == "completed"
         orchestration.orchestration_tick()
+        assert db.query(Task).filter_by(task_id=first_task.task_id).one().status == "completed"
 
         campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).one()
         experiments = (
