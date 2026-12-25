@@ -205,6 +205,7 @@ export default function App(){
  const [updated,setUpdated]=useState<Date|null>(null)
  const [mobile,setMobile]=useState(false)
  const [busyAction,setBusyAction]=useState('')
+ const [outputConflict,setOutputConflict]=useState<OutputConflictPrompt|null>(null)
  const loc=useLocation()
  const scrollBeforeRefresh=useRef<number|null>(null)
  const refreshInFlight=useRef(false)
@@ -221,6 +222,19 @@ export default function App(){
    scrollBeforeRefresh.current=window.scrollY
    setMachines(m);setInstruments(i);setHealth(h);setExperiments(e.experiments);setExperimentTotal(e.total)
    setTasks(t);setCampaigns(c);setUpdated(new Date());setError('')
+   const campaignConflict=c.find(item=>item.current_failure?.kind==='output_conflict')
+   const standaloneConflict=e.experiments.map(experiment=>{
+    const task=(experiment.tasks||[]).find(candidate=>candidate.output_conflict)
+    return task?{experiment,task}:null
+   }).find(Boolean)
+   if(campaignConflict?.current_failure){
+    const failure=campaignConflict.current_failure
+    setOutputConflict({scope:'campaign',campaign_id:campaignConflict.campaign_id,experiment_id:failure.experiment_id,experiment_name:failure.experiment_name||failure.source_experiment_id||failure.experiment_id,task_id:failure.task_id,task_name:failure.task_name,destination:failure.destination||'',error:failure.error||'The output directory already exists.'})
+   }else if(standaloneConflict){
+    setOutputConflict({scope:'standalone',experiment_id:standaloneConflict.experiment.experiment_id,experiment_name:standaloneConflict.experiment.name,task_id:standaloneConflict.task.task_id,task_name:standaloneConflict.task.name,destination:standaloneConflict.task.destination||'',error:standaloneConflict.task.error||'The output directory already exists.'})
+   }else{
+    setOutputConflict(null)
+   }
   }catch(err){setError(err instanceof Error?err.message:'Could not refresh AUTOMATE SDL data.')}
   finally{setLoading(false);refreshInFlight.current=false}
  },[experimentOffset])
@@ -260,7 +274,7 @@ export default function App(){
   const retryMatch=action.match(/^retry:(.+)$/)
   const skipMatch=action.match(/^skip:(.+)$/)
   const label=retryMatch?'retry':skipMatch?'skip':action
-  if(label==='stop'&&!window.confirm('Stop this campaign? No new tasks will be issued. Tasks already issued to stations may continue.'))return
+  if(label==='stop'&&!window.confirm('Stop this campaign? Progress and task history will be preserved. Tasks already issued to stations may continue.'))return
   setBusyAction(id+':'+label);setNotice('')
   try{
    if(retryMatch)await api.campaignRetry(id,retryMatch[1])
@@ -269,7 +283,8 @@ export default function App(){
    else if(action==='pause')await api.campaignPause(id)
    else if(action==='resume')await api.campaignResume(id)
    else if(action==='stop')await api.campaignStop(id)
-   setNotice(retryMatch?'Retry requested. A new task attempt will be created.':skipMatch?'Experiment skipped; campaign will continue.':'Campaign '+id+': '+action+' command accepted.')
+   else if(action==='reopen')await api.campaignReopen(id)
+   setNotice(retryMatch?'Retry requested. A new task attempt will be created.':skipMatch?'Experiment skipped; campaign will continue.':action==='reopen'?'Campaign reopened in a paused state. Press Resume to continue.':'Campaign '+id+': '+action+' command accepted.')
    await load()
    if(selectedCampaign===id)await loadCampaignPage(id,campaignOffset)
   }catch(err){setNotice(err instanceof Error?err.message:'Campaign action failed.')}
@@ -288,11 +303,50 @@ export default function App(){
   finally{setBusyAction('')}
  }
 
- async function standaloneControl(id:string,action:'start'|'pause'|'resume'|'abort'){
-  if(action==='abort'&&!window.confirm('Abort this experiment workflow permanently? Already-issued station tasks will continue running.'))return
+ async function standaloneControl(id:string,action:'start'|'pause'|'resume'|'stop'|'reopen'){
+  if(action==='stop'&&!window.confirm('Stop this experiment? Its progress and task history will be preserved. Already-issued station tasks may continue.'))return
   setBusyAction(id+':'+action);setNotice('')
-  try{await api[action](id);setNotice('Experiment '+id+': '+action+' accepted.');await load()}
-  catch(err){setNotice(err instanceof Error?err.message:'Experiment action failed.')}
+  try{
+   await api[action](id)
+   setNotice(action==='reopen'?'Experiment reopened in a paused state. Press Resume to continue.':'Experiment '+id+': '+action+' accepted.')
+   await load()
+  }catch(err){setNotice(err instanceof Error?err.message:'Experiment action failed.')}
+  finally{setBusyAction('')}
+ }
+
+ async function standaloneRetry(id:string){
+  setBusyAction(id+':retry');setNotice('')
+  try{await api.retry(id);setNotice('Retry requested. A new task attempt will be created.');await load()}
+  catch(err){setNotice(err instanceof Error?err.message:'Experiment retry failed.')}
+  finally{setBusyAction('')}
+ }
+
+ async function reopenCampaignExperiment(campaignId:string,experimentId:string){
+  setBusyAction(campaignId+':reopen:'+experimentId);setNotice('')
+  try{
+   await api.campaignReopenExperiment(campaignId,experimentId)
+   setNotice('Experiment reopened. It will continue from its saved step.')
+   await load()
+   if(selectedCampaign===campaignId)await loadCampaignPage(campaignId,campaignOffset)
+  }catch(err){setNotice(err instanceof Error?err.message:'Could not reopen campaign experiment.')}
+  finally{setBusyAction('')}
+ }
+
+ async function resolveOutputConflict(decision:'replace'|'stop'){
+  if(!outputConflict)return
+  const conflict=outputConflict
+  setBusyAction('output-conflict:'+conflict.experiment_id);setNotice('')
+  try{
+   if(conflict.scope==='campaign'&&conflict.campaign_id){
+    await api.campaignOutputConflict(conflict.campaign_id,conflict.experiment_id,decision)
+   }else{
+    await api.experimentOutputConflict(conflict.experiment_id,decision)
+   }
+   setOutputConflict(null)
+   setNotice(decision==='replace'?'Previous output moved to a backup folder. The task has been issued.':'Experiment stopped without overwriting its existing output.')
+   await load()
+   if(conflict.campaign_id&&selectedCampaign===conflict.campaign_id)await loadCampaignPage(conflict.campaign_id,campaignOffset)
+  }catch(err){setNotice(err instanceof Error?err.message:'Could not resolve output conflict.')}
   finally{setBusyAction('')}
  }
 
