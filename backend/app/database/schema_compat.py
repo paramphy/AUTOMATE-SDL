@@ -32,7 +32,7 @@ def ensure_schema():
                 if name not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}"))
         # Backfill source identities for campaigns imported before reruns were supported.
-        conn.execute(text("UPDATE campaigns SET source_campaign_id = campaign_id WHERE source_campaign_id IS NULL OR source_campaign_id = '''"))
+        conn.execute(text("UPDATE campaigns SET source_campaign_id = campaign_id WHERE source_campaign_id IS NULL OR source_campaign_id = ''"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_campaigns_source_campaign_id ON campaigns (source_campaign_id)"))
         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_tasks_task_id ON tasks (task_id)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_tasks_instrument_id ON tasks (instrument_id)"))
