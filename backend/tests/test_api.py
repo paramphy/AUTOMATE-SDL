@@ -353,7 +353,7 @@ def test_campaign_scheduler_pipelines_experiments_across_instruments(monkeypatch
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
     from app.database.session import Base
-    from app.models import Campaign, Experiment, Task
+    from app.models import Campaign, Experiment, Machine, Task
     from app import services_orchestration as orchestration
 
     engine = create_engine("sqlite:///:memory:")
@@ -1232,9 +1232,26 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
             .all()
         )
         tasks = db.query(Task).order_by(Task.id).all()
-        third_task = tasks[-1]
+        third_experiment = experiments[2]
+        demo_machine = db.query(Machine).filter_by(machine_id="DEMO-PC").one()
+        instrument_available = orchestration._instrument_is_available(
+            db, "DEMO-INSTRUMENT-A", demo_machine.id
+        )
 
+        assert campaign.status == "running", (
+            f"Campaign stopped scheduling: {campaign.status}; "
+            f"experiments={[ (exp.experiment_id, exp.status, exp.current_step_index) for exp in experiments ]}; "
+            f"tasks={[ (task.instrument_id, task.status) for task in tasks ]}"
+        )
+        assert third_experiment.status == "running", (
+            f"Waiting experiment status is {third_experiment.status}"
+        )
+        assert instrument_available, (
+            f"Instrument A still appears reserved: "
+            f"{[(task.instrument_id, task.status) for task in db.query(Task).all()]}"
+        )
         assert len(tasks) == 3
+        third_task = tasks[-1]
         assert experiments[0].id == first_experiment_id
         assert experiments[0].status == "completed"
         assert second_task.status == "running"
