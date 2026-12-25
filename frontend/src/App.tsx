@@ -460,7 +460,6 @@ export default function App(){
           <button className="action" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'skip:'+selected.current_failure!.experiment_id)}><SkipForward size={13}/> Skip experiment</button>
           <button className="action danger" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'stop')}>Stop campaign</button>
          </div>}
-         </div>
         </div>}
         {selected.current_experiment_detail&&<div className="current-workflow">
          <h3>Current experiment · {selected.current_experiment_detail.name||selected.current_experiment_detail.source_experiment_id||selected.current_experiment_detail.experiment_id}</h3>
