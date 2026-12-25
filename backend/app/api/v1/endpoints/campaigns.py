@@ -731,6 +731,7 @@ def resolve_campaign_output_conflict(
         # to proceed. The experiment remains recoverable by reopening the campaign.
         exp.status = "stopped"
         exp.retry_step_index = max(0, exp.current_step_index - 1)
+        db.flush()
         remaining_attention = (
             db.query(Experiment)
             .filter(Experiment.campaign_id == campaign.id, Experiment.status == "needs_attention")
