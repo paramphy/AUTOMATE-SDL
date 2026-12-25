@@ -202,7 +202,8 @@ def _instruction_payload(exp: Experiment, task: Task) -> dict:
         or ("rgb" if str(task.operation or "").lower() == "camera.capture" else task.step_id.lower())
     )
     parameters = dict(task.parameters or {})
-    parameters.setdefault("output_path", task.destination)
+    if str(task.operation or "").lower() != "camera.capture":
+        parameters.setdefault("output_path", task.destination)
     machine_id = task.machine.machine_id if task.machine else step["machine_id"]
     return {
         "protocol_version": "1.0",
