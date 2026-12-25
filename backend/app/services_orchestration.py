@@ -60,6 +60,78 @@ def _instrument_is_available(db: Session, instrument_id: str | None, machine_id:
 
     return True
 
+
+OUTPUT_CONFLICT_CODES = {"output_exists", "output_check_failed"}
+
+
+def output_conflict_details(task: Task | None) -> dict[str, Any] | None:
+    """Decode the structured error stored on an unissued output-conflict task."""
+    if task is None or task.status != "blocked" or not task.error:
+        return None
+    try:
+        details = json.loads(task.error)
+    except (TypeError, json.JSONDecodeError):
+        return None
+    if not isinstance(details, dict) or details.get("code") not in OUTPUT_CONFLICT_CODES:
+        return None
+    return details
+
+
+def _shared_output_path(destination: str) -> tuple[Path, Path]:
+    """Resolve a task destination safely beneath the shared orchestration root."""
+    root = Path(SHARED_ROOT).expanduser().resolve()
+    if not root.is_dir():
+        raise OSError(f"Shared output root is not accessible: {root}")
+    relative = Path(str(destination or ""))
+    if not str(destination or "").strip() or relative.is_absolute() or ".." in relative.parts:
+        raise ValueError("Task output destination is not a safe relative path.")
+    raw_path = root / relative
+    resolved = raw_path.resolve()
+    if root not in resolved.parents:
+        raise ValueError("Task output destination resolves outside the shared output root.")
+    return root, raw_path
+
+
+def _path_exists_strict(path: Path) -> bool:
+    """Unlike Path.exists(), distinguish a missing folder from access errors."""
+    try:
+        os.lstat(path)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def backup_existing_output(destination: str, task_id: str) -> str | None:
+    """Move existing output aside before replacement; never delete prior results."""
+    root, output_path = _shared_output_path(destination)
+    if not _path_exists_strict(output_path):
+        return None
+    if output_path.is_symlink():
+        raise OSError("The existing output path is a symbolic link; it cannot be safely replaced.")
+    timestamp = utcnow().strftime("%Y%m%dT%H%M%SZ")
+    suffix = str(task_id or uuid.uuid4().hex)[-8:]
+    backup_path = output_path.with_name(f"{output_path.name}__backup_{timestamp}_{suffix}")
+    if _path_exists_strict(backup_path):
+        backup_path = output_path.with_name(
+            f"{output_path.name}__backup_{timestamp}_{uuid.uuid4().hex[:8]}"
+        )
+    # Rename within the same parent/share. If Windows/SMB has the directory
+    # open, let the operator see the error rather than deleting or overwriting.
+    output_path.rename(backup_path)
+    return str(backup_path.relative_to(root))
+
+
+def inspect_output_destination(destination: str) -> tuple[bool, str | None]:
+    """Return (exists, error). An inaccessible share must never be treated as empty."""
+    try:
+        _, output_path = _shared_output_path(destination)
+        if output_path.is_symlink():
+            return True, "The output destination is a symbolic link and cannot be used safely."
+        return _path_exists_strict(output_path), None
+    except Exception as exc:
+        return False, str(exc)
+
+
 def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
     cfg=load_config(); routes=cfg.get('routes', {}); operation_names=cfg.get('operations', {}); steps=[]; materials=doc.get('materials', {})
     synthesis=doc.get('synthesis', {})
@@ -349,73 +421,151 @@ def _sync_task_status(db: Session, task: Task):
     return changed
 
 def _create_next_task(db: Session, exp: Experiment):
-    if exp.status!='running': return
-    doc, steps=parse_experiment_yaml(exp.source_yaml or '')
-    existing=db.query(Task).filter(Task.experiment_id==exp.id).order_by(Task.id).all()
+    if exp.status != 'running':
+        return
+    doc, steps = parse_experiment_yaml(exp.source_yaml or '')
+    existing = db.query(Task).filter(Task.experiment_id == exp.id).order_by(Task.id).all()
     if exp.retry_step_index is not None:
-        next_index=exp.retry_step_index
+        next_index = exp.retry_step_index
     else:
-        if existing and existing[-1].status != 'completed': return
-        next_index=exp.current_step_index
-    if next_index>=len(steps):
-        exp.status='completed'; return
-    step=steps[next_index]
-    machine=db.query(Machine).filter_by(machine_id=step['machine_id']).first()
+        if existing and existing[-1].status != 'completed':
+            return
+        next_index = exp.current_step_index
+    if next_index >= len(steps):
+        exp.status = 'completed'
+        return
+
+    step = steps[next_index]
+    machine = db.query(Machine).filter_by(machine_id=step['machine_id']).first()
     if not machine:
-        machine=Machine(machine_id=step['machine_id'],name=step['machine_id'].replace('-',' ').title(),status='unknown')
-        db.add(machine); db.flush()
-    experiment_type = str(step.get('experiment_type') or ('rgb' if str(step.get('operation') or '').lower() == 'camera.capture' else step['step_id'].lower()))
+        machine = Machine(
+            machine_id=step['machine_id'],
+            name=step['machine_id'].replace('-', ' ').title(),
+            status='unknown',
+        )
+        db.add(machine)
+        db.flush()
+
+    experiment_type = str(
+        step.get('experiment_type')
+        or ('rgb' if str(step.get('operation') or '').lower() == 'camera.capture' else step['step_id'].lower())
+    )
     experiment_name = str(step.get('experiment_name') or experiment_type)
-    destination=f"data/{exp.experiment_id}/{exp.experiment_id}_{experiment_type}"
-    task_id=f"task-{exp.experiment_id}-{next_index+1:03d}-{uuid.uuid4().hex[:8]}"
+    destination = f"data/{exp.experiment_id}/{exp.experiment_id}_{experiment_type}"
+    task_id = f"task-{exp.experiment_id}-{next_index + 1:03d}-{uuid.uuid4().hex[:8]}"
+
     instrument_id = step.get('instrument_id')
     if not instrument_id and _normal(str(step.get('step_id', ''))) == 'thorlabs_camera':
         instrument_id = 'THORCAM'
     if not instrument_id:
         configured = _station_dirs().get(step['machine_id'], {}).get('instruments', [])
-        if isinstance(configured, dict):
-            configured_ids = list(configured.keys())
-        else:
-            configured_ids = list(configured)
-        matching = [value for value in configured_ids if _normal(str(value)) == _normal(str(step.get('step_id', '')))]
+        configured_ids = list(configured.keys()) if isinstance(configured, dict) else list(configured)
+        matching = [
+            value for value in configured_ids
+            if _normal(str(value)) == _normal(str(step.get('step_id', '')))
+        ]
         if not matching:
-            matching = [value for value in configured_ids if _normal(str(value)) == _normal(str(step.get('operation', '')))]
+            matching = [
+                value for value in configured_ids
+                if _normal(str(value)) == _normal(str(step.get('operation', '')))
+            ]
         if len(matching) == 1:
             instrument_id = matching[0]
         elif len(configured_ids) == 1:
             instrument_id = configured_ids[0]
-    # Task creation is the reservation: pending tasks occupy the instrument
-    # immediately, including while the station waits for operator confirmation.
+
+    # Task creation is the reservation. Do not inspect or claim an output
+    # directory while the physical instrument itself is already reserved.
     if not _instrument_is_available(db, instrument_id, machine.id):
         return
+
+    output_exists, output_check_error = inspect_output_destination(destination)
+    if output_exists or output_check_error:
+        details = {
+            "code": "output_exists" if output_exists else "output_check_failed",
+            "message": (
+                f"Output already exists at '{destination}'. Choose Replace to preserve the "
+                "existing result as a backup and rerun this step, or Stop this experiment."
+                if output_exists
+                else f"Could not safely check output destination '{destination}': {output_check_error}"
+            ),
+            "destination": destination,
+            "step_index": next_index,
+        }
+        parameters = dict(step.get('parameters') or {})
+        task = Task(
+            task_id=task_id,
+            step_id=step['step_id'],
+            name=step['name'],
+            task_type=step['operation'],
+            operation=step['operation'],
+            parameters=parameters,
+            destination=destination,
+            status='blocked',
+            machine_id=machine.id,
+            instrument_id=instrument_id,
+            experiment_id=exp.id,
+            error=json.dumps(details),
+        )
+        db.add(task)
+        db.flush()
+        _event(
+            db,
+            task,
+            'output_conflict_detected',
+            details["message"],
+        )
+        exp.status = 'needs_attention'
+        if exp.campaign is not None:
+            exp.campaign.status = 'needs_attention'
+            exp.campaign.current_experiment_id = exp.experiment_id
+        return
+
     parameters = dict(step.get('parameters') or {})
     if str(step.get('operation') or '').lower() != 'camera.capture':
         parameters.setdefault('output_path', destination)
     sample_id = step.get('sample_id') or doc.get('sample_id')
     operator_instructions = step.get('operator_instructions') or doc.get('operator_instructions')
-    instruction={
-      'protocol_version':'1.0',
-      'task_id':task_id,
-      'machine_id':step['machine_id'],
-      'instrument_id':instrument_id,
-      'experiment_name':experiment_name,
-      'experiment_type':experiment_type,
-      'source_experiment_id':exp.source_experiment_id or exp.experiment_id,
-      'campaign_id':exp.campaign.campaign_id if exp.campaign else None,
-      'experiment_id':exp.experiment_id,
-      'sample_id':sample_id,
-      'step_id':step['step_id'],
-      'operation':step['operation'],
-      'operator_instructions':operator_instructions or f"Prepare the sample for {step['name']}, check the instrument, then press Ready / Start.",
-      'parameters':parameters,
-      'destination':destination,
-      'created_at':utcnow().isoformat(),
+    instruction = {
+        'protocol_version': '1.0',
+        'task_id': task_id,
+        'machine_id': step['machine_id'],
+        'instrument_id': instrument_id,
+        'experiment_name': experiment_name,
+        'experiment_type': experiment_type,
+        'source_experiment_id': exp.source_experiment_id or exp.experiment_id,
+        'campaign_id': exp.campaign.campaign_id if exp.campaign else None,
+        'experiment_id': exp.experiment_id,
+        'sample_id': sample_id,
+        'step_id': step['step_id'],
+        'operation': step['operation'],
+        'operator_instructions': operator_instructions or (
+            f"Prepare the sample for {step['name']}, check the instrument, then press Ready / Start."
+        ),
+        'parameters': parameters,
+        'destination': destination,
+        'created_at': utcnow().isoformat(),
     }
-    task=Task(task_id=task_id,step_id=step['step_id'],name=step['name'],task_type=step['operation'],operation=step['operation'],parameters=parameters,destination=destination,status='pending',machine_id=machine.id,instrument_id=instrument_id,experiment_id=exp.id)
-    db.add(task); db.flush(); _event(db,task,'issued','Task instruction published; awaiting station execution/sample confirmation.')
-    _atomic_json(_instruction_file(task),instruction)
-    exp.current_step_index=max(exp.current_step_index, next_index+1)
-    exp.retry_step_index=None
+    task = Task(
+        task_id=task_id,
+        step_id=step['step_id'],
+        name=step['name'],
+        task_type=step['operation'],
+        operation=step['operation'],
+        parameters=parameters,
+        destination=destination,
+        status='pending',
+        machine_id=machine.id,
+        instrument_id=instrument_id,
+        experiment_id=exp.id,
+    )
+    db.add(task)
+    db.flush()
+    _event(db, task, 'issued', 'Task instruction published; awaiting station execution/sample confirmation.')
+    _atomic_json(_instruction_file(task), instruction)
+    exp.current_step_index = max(exp.current_step_index, next_index + 1)
+    exp.retry_step_index = None
+
 
 def _refresh_demo_heartbeats():
     if not load_config().get('settings', {}).get('demo_mode_enabled', False): return
