@@ -14,7 +14,7 @@ The repository contains:
 
 The main configuration file is:
 
-\`backend/config/orchestration_config.yaml\`
+`backend/config/orchestration_config.yaml`
 
 The configuration is loaded when the backend starts. Restart the backend after changing it.
 
@@ -71,8 +71,8 @@ These instructions create a clean Control Center installation with a new local S
 On the existing installation:
 
 1. Stop the backend and frontend.
-2. Back up \`backend/config/orchestration_config.yaml\`.
-3. Back up \`backend/data/sdl_control.db\`, if it exists.
+2. Back up `backend/config/orchestration_config.yaml`.
+3. Back up `backend/data/sdl_control.db`, if it exists.
 4. Keep the existing shared runtime folder and its contents. Do not delete instruction/status files or experiment outputs as part of a software reinstall.
 
 The SQLite database contains Control Center records such as campaigns, experiments, tasks, and their history. The shared folder contains station protocol files and experimental outputs. They are separate.
@@ -81,13 +81,13 @@ The SQLite database contains Control Center records such as campaigns, experimen
 
 Open PowerShell on the new Control Center computer:
 
-\`\`\`powershell
-cd C:\\LabSoftware
+```powershell
+cd C:\LabSoftware
 git clone https://github.com/paramphy/AUTOMATE-SDL.git
 cd AUTOMATE-SDL
 git checkout main
 git pull origin main
-\`\`\`
+```
 
 Use a different installation directory if appropriate for the laboratory computer.
 
@@ -95,42 +95,42 @@ Use a different installation directory if appropriate for the laboratory compute
 
 Before starting the backend, open:
 
-\`backend/config/orchestration_config.yaml\`
+`backend/config/orchestration_config.yaml`
 
-Set \`shared_root\` to the shared folder used by the station agents, and \`campaigns_root\` to the parent folder containing Campaign Manager campaign folders.
+Set `shared_root` to the shared folder used by the station agents, and `campaigns_root` to the parent folder containing Campaign Manager campaign folders.
 
 The default configuration uses these paths:
 
-\`\`\`yaml
+```yaml
 paths:
   data_directory: data
   database: data/sdl_control.db
-  shared_root: '\\\\argos.storage.uu.se\\MyGroups$\\Bronze\\SOL_SDL\\Orchestration'
-  campaigns_root: '\\\\argos.storage.uu.se\\MyGroups$\\Bronze\\SOL_SDL\\SDL Plans'
-\`\`\`
+  shared_root: '\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration'
+  campaigns_root: '\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\SDL Plans'
+```
 
 For a real laboratory installation, set:
 
-\`\`\`yaml
+```yaml
 settings:
   heartbeat_stale_seconds: 45
   monitor_interval_seconds: 2
   demo_mode_enabled: false
-\`\`\`
+```
 
-Keep the existing \`stations\`, \`routes\`, and \`operations\` sections unless the actual laboratory station configuration needs to change.
+Keep the existing `stations`, `routes`, and `operations` sections unless the actual laboratory station configuration needs to change.
 
 **Important:**
 
-- \`campaigns_root\` is the Campaign Manager source location. AUTOMATE SDL reads campaign definitions from here; importing a campaign does not regenerate or modify its source files.
-- \`shared_root\` is the runtime communication and data location used by the Control Center/orchestrator and station agents. All participating computers must use the same shared root.
+- `campaigns_root` is the Campaign Manager source location. AUTOMATE SDL reads campaign definitions from here; importing a campaign does not regenerate or modify its source files.
+- `shared_root` is the runtime communication and data location used by the Control Center/orchestrator and station agents. All participating computers must use the same shared root.
 - Do not point the Control Center at a new shared root unless the station agents are also configured to use it.
-- \`demo_mode_enabled: false\` disables the demo simulator endpoints and the orchestrator's synthetic demo heartbeat refresh. Demo-specific station entries still appear in the station registry if they remain in the \`stations\` configuration.
+- `demo_mode_enabled: false` disables the demo simulator endpoints and the orchestrator's synthetic demo heartbeat refresh. Demo-specific station entries still appear in the station registry if they remain in the `stations` configuration.
 
 ### 2.4 Install the backend
 
-\`\`\`powershell
-cd C:\\LabSoftware\\AUTOMATE-SDL\\backend
+```powershell
+cd C:\LabSoftware\\AUTOMATE-SDL\\backend
 
 py -m venv .venv
 .\\.venv\\Scripts\\Activate.ps1
@@ -139,7 +139,7 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 
 python -m app.seed
-\`\`\`
+```
 
 The seed script creates the default physical station and instrument records when they are missing. It does not clear existing database records.
 
@@ -149,32 +149,32 @@ The backend also applies its schema compatibility updates automatically when it 
 
 Open a second PowerShell window:
 
-\`\`\`powershell
-cd C:\\LabSoftware\\AUTOMATE-SDL\\frontend
+```powershell
+cd C:\LabSoftware\\AUTOMATE-SDL\\frontend
 
 npm install
 npm run build
-\`\`\`
+```
 
-The build command checks TypeScript and creates the production frontend bundle in \`frontend/dist/\`.
+The build command checks TypeScript and creates the production frontend bundle in `frontend/dist/`.
 
 ---
 
 ## 3. Configuration
 
-All normal application configuration is maintained in \`backend/config/orchestration_config.yaml\`. Environment variables are not required for the standard setup.
+All normal application configuration is maintained in `backend/config/orchestration_config.yaml`. Environment variables are not required for the standard setup.
 
 ### Configuration sections
 
 | Section | Purpose |
 |---|---|
-| \`paths\` | Local database/data paths and shared-folder locations. |
-| \`settings\` | Heartbeat timeout, orchestration monitor interval, and demo-mode setting. |
-| \`stations\` | Registered machine IDs and the instruments associated with each station. |
-| \`routes\` | Maps experiment technique names to station IDs. |
-| \`operations\` | Maps techniques to the exact operation names implemented by the station agents. |
+| `paths` | Local database/data paths and shared-folder locations. |
+| `settings` | Heartbeat timeout, orchestration monitor interval, and demo-mode setting. |
+| `stations` | Registered machine IDs and the instruments associated with each station. |
+| `routes` | Maps experiment technique names to station IDs. |
+| `operations` | Maps techniques to the exact operation names implemented by the station agents. |
 
-Relative local paths such as \`data/sdl_control.db\` are resolved relative to the \`backend/\` directory. Shared subdirectories are resolved relative to \`shared_root\`.
+Relative local paths such as `data/sdl_control.db` are resolved relative to the `backend/` directory. Shared subdirectories are resolved relative to `shared_root`.
 
 ### Default station routing
 
@@ -182,23 +182,23 @@ The default configuration includes the following technique-to-station routes:
 
 | Technique | Station ID |
 |---|---|
-| Sputtering | \`DEPOSITION-PC\` |
-| Sulfurization | \`SULFURIZATION-PC\` |
-| ThorCam | \`SULFURIZATION-PC\` |
-| Hyperspectral | \`HYPERSPECTRAL-PC\` |
-| Raman | \`RAMAN-PC\` |
-| Sheet resistance | \`SHEET-RESISTANCE-PC\` |
-| XRD | \`XRD-PC\` |
-| SEM-EDS | \`SEM-EDS-PC\` |
-| Profilometry | \`PROFILOMETRY-PC\` |
-| Demo measurement/analysis | \`DEMO-PC\` |
-| Thermodynamic database generation | \`SIMULATION-PC\` |
+| Sputtering | `DEPOSITION-PC` |
+| Sulfurization | `SULFURIZATION-PC` |
+| ThorCam | `SULFURIZATION-PC` |
+| Hyperspectral | `HYPERSPECTRAL-PC` |
+| Raman | `RAMAN-PC` |
+| Sheet resistance | `SHEET-RESISTANCE-PC` |
+| XRD | `XRD-PC` |
+| SEM-EDS | `SEM-EDS-PC` |
+| Profilometry | `PROFILOMETRY-PC` |
+| Demo measurement/analysis | `DEMO-PC` |
+| Thermodynamic database generation | `SIMULATION-PC` |
 
-The configured \`operations\` values must match the operation names registered by the corresponding station agents.
+The configured `operations` values must match the operation names registered by the corresponding station agents.
 
 ### Settings page
 
-The Control Center Settings page is informational and read-only. It does not edit or reload configuration. Its displayed station and route information is a static frontend snapshot in \`frontend/src/WorkspacePages.tsx\`; keep that display in sync if the YAML configuration is changed.
+The Control Center Settings page is informational and read-only. It does not edit or reload configuration. Its displayed station and route information is a static frontend snapshot in `frontend/src/WorkspacePages.tsx`; keep that display in sync if the YAML configuration is changed.
 
 ---
 
@@ -208,12 +208,12 @@ The Control Center Settings page is informational and read-only. It does not edi
 
 In PowerShell:
 
-\`\`\`powershell
-cd C:\\LabSoftware\\AUTOMATE-SDL\\backend
+```powershell
+cd C:\LabSoftware\\AUTOMATE-SDL\\backend
 .\\.venv\\Scripts\\Activate.ps1
 
 uvicorn app.main:app --host 0.0.0.0 --port 8000
-\`\`\`
+```
 
 The backend creates/updates the SQLite schema and starts the orchestration and heartbeat monitor.
 
@@ -225,16 +225,16 @@ Check the API documentation:
 
 In a second PowerShell window:
 
-\`\`\`powershell
-cd C:\\LabSoftware\\AUTOMATE-SDL\\frontend
+```powershell
+cd C:\LabSoftware\\AUTOMATE-SDL\\frontend
 npm run dev
-\`\`\`
+```
 
 Open the Control Center:
 
 [http://localhost:5173](http://localhost:5173)
 
-The Vite development server proxies \`/api\` requests to \`http://127.0.0.1:8000\`.
+The Vite development server proxies `/api` requests to `http://127.0.0.1:8000`.
 
 For a laboratory installation, use the laboratory's approved method to keep the backend and frontend processes running. The commands above are the development-server startup instructions; they do not configure a Windows service or scheduled task.
 
@@ -247,13 +247,13 @@ For a laboratory installation, use the laboratory's approved method to keep the 
 A fresh installation means:
 
 - A clean repository checkout.
-- A new local SQLite database at \`backend/data/sdl_control.db\`.
+- A new local SQLite database at `backend/data/sdl_control.db`.
 - The intended configuration copied or applied to the new checkout.
 - The existing laboratory shared root and Campaign Manager source root retained, unless a coordinated migration to new locations is intended.
 
 A fresh database starts with no previous campaign, experiment, or task history. The shared folder is **not** reset by creating a new database. Old demo YAML files, heartbeats, status files, instructions, and output folders may remain there.
 
-Do not manually delete old files from \`instructions/\` or \`status/\` while station agents may still be processing tasks. Preserve existing data until it has been reviewed and archived safely.
+Do not manually delete old files from `instructions/` or `status/` while station agents may still be processing tasks. Preserve existing data until it has been reviewed and archived safely.
 
 ### Upgrade an existing installation
 
@@ -261,14 +261,14 @@ To update an existing checkout:
 
 1. Stop the backend and frontend.
 2. Back up the SQLite database and local YAML configuration.
-3. Pull the intended update from \`main\`.
+3. Pull the intended update from `main`.
 4. Reinstall/update backend dependencies and frontend dependencies.
 5. Build the frontend and restart both processes.
 
 Example:
 
-\`\`\`powershell
-cd C:\\LabSoftware\\AUTOMATE-SDL
+```powershell
+cd C:\LabSoftware\\AUTOMATE-SDL
 git status
 git pull origin main
 
@@ -276,10 +276,10 @@ cd backend
 .\\.venv\\Scripts\\Activate.ps1
 pip install -r requirements.txt
 
-cd ..\\frontend
+cd ..\frontend
 npm install
 npm run build
-\`\`\`
+```
 
 If the local YAML configuration has been modified, preserve it before pulling and reconcile it with the updated repository configuration. Do not overwrite it blindly.
 
@@ -291,7 +291,7 @@ If the local YAML configuration has been modified, preserve it before pulling an
 
 The backend uses the configured shared root and subdirectory names. The default layout is:
 
-\`\`\`text
+```text
 Orchestration/
 ├── experiments/
 │   └── <EXPERIMENT_ID>.yaml
@@ -307,9 +307,9 @@ Orchestration/
 └── data/
     └── <EXPERIMENT_ID>/
         └── <EXPERIMENT_ID>_<TECHNIQUE>/
-\`\`\`
+```
 
-The orchestrator publishes task instruction JSON files under \`instructions/<MACHINE_ID>/\`. Station agents read their own instruction folder and publish task status JSON files under \`status/<MACHINE_ID>/\`.
+The orchestrator publishes task instruction JSON files under `instructions/<MACHINE_ID>/`. Station agents read their own instruction folder and publish task status JSON files under `status/<MACHINE_ID>/`.
 
 Station agents do not connect to the Control Center database or API. The shared-folder protocol is their communication channel.
 
@@ -317,23 +317,23 @@ Station agents do not connect to the Control Center database or API. The shared-
 
 Machine and instrument heartbeats are independent. Example machine heartbeat:
 
-\`\`\`json
+```json
 {
   "timestamp": "2026-12-19T10:00:00Z",
   "alive": true
 }
-\`\`\`
+```
 
 Example instrument heartbeat:
 
-\`\`\`json
+```json
 {
   "timestamp": "2026-12-19T10:00:00Z",
   "alive": true
 }
-\`\`\`
+```
 
-The default stale threshold is 45 seconds and is configured by \`settings.heartbeat_stale_seconds\`. Missing or stale heartbeat data is not treated as online.
+The default stale threshold is 45 seconds and is configured by `settings.heartbeat_stale_seconds`. Missing or stale heartbeat data is not treated as online.
 
 ---
 
@@ -343,7 +343,7 @@ The default stale threshold is 45 seconds and is configured by \`settings.heartb
 
 Campaign Manager generates one folder per campaign. The expected layout is:
 
-\`\`\`text
+```text
 SDL Plans/
 └── <CAMPAIGN_ID>/
     ├── campaign_master.yaml
@@ -355,9 +355,9 @@ SDL Plans/
         ├── EXP_0002/
         │   └── experiment_setup.yaml
         └── ...
-\`\`\`
+```
 
-Set \`paths.campaigns_root\` to the parent directory containing these campaign folders.
+Set `paths.campaigns_root` to the parent directory containing these campaign folders.
 
 ### Import a campaign
 
@@ -367,16 +367,16 @@ Set \`paths.campaigns_root\` to the parent directory containing these campaign f
 4. Select **Import / re-import**.
 5. Start the campaign when ready.
 
-Previously imported folders remain selectable. Every import creates an execution run with its own campaign run ID. The source Campaign Manager ID is retained as \`source_campaign_id\`, and the run number is displayed in the Control Center.
+Previously imported folders remain selectable. Every import creates an execution run with its own campaign run ID. The source Campaign Manager ID is retained as `source_campaign_id`, and the run number is displayed in the Control Center.
 
-The backend reads the campaign master and imports the experiments listed in \`experiments/generation_manifest.yaml\`, in manifest order. It validates the referenced setup files and identifiers before saving campaign records. Import does not regenerate experiments or modify the Campaign Manager source files.
+The backend reads the campaign master and imports the experiments listed in `experiments/generation_manifest.yaml`, in manifest order. It validates the referenced setup files and identifiers before saving campaign records. Import does not regenerate experiments or modify the Campaign Manager source files.
 
 ### Output policies
 
 | Policy | Behaviour |
 |---|---|
-| **Create a new data folder** (\`new_folder\`) | Creates new runtime experiment IDs and new output roots. Previous run data is kept untouched. This is the recommended default. |
-| **Reuse latest data folder** (\`replace_existing\`) | Moves the previous output folders to sibling backup folders before reusing the data roots. Previous files are preserved. This is refused while an older run has pending, operator-waiting, running, or blocked station tasks. |
+| **Create a new data folder** (`new_folder`) | Creates new runtime experiment IDs and new output roots. Previous run data is kept untouched. This is the recommended default. |
+| **Reuse latest data folder** (`replace_existing`) | Moves the previous output folders to sibling backup folders before reusing the data roots. Previous files are preserved. This is refused while an older run has pending, operator-waiting, running, or blocked station tasks. |
 
 If a task's output directory already exists, the Control Center raises an output-conflict decision. The operator can move the existing output to a backup and continue, or stop that experiment. The application does not silently overwrite existing output.
 
@@ -396,7 +396,7 @@ Pause prevents new task issuance but does not interrupt tasks already issued to 
 
 The Experiments page initially shows 10 records per page. Pagination changes only the displayed records; it does not remove experiments from the database or campaign queue.
 
-Campaign Manager source IDs such as \`EXP_0001\` can repeat across campaigns. AUTOMATE SDL retains the source ID for display and uses a campaign-scoped runtime experiment ID internally to avoid database and task collisions.
+Campaign Manager source IDs such as `EXP_0001` can repeat across campaigns. AUTOMATE SDL retains the source ID for display and uses a campaign-scoped runtime experiment ID internally to avoid database and task collisions.
 
 ---
 
@@ -404,7 +404,7 @@ Campaign Manager source IDs such as \`EXP_0001\` can repeat across campaigns. AU
 
 The demo simulator is software-only. It does not contact or operate real laboratory instruments.
 
-Set \`settings.demo_mode_enabled: true\` to enable it. The demo endpoints return not found when demo mode is disabled.
+Set `settings.demo_mode_enabled: true` to enable it. The demo endpoints return not found when demo mode is disabled.
 
 ### Single demo experiment
 
@@ -415,11 +415,11 @@ Set \`settings.demo_mode_enabled: true\` to enable it. The demo endpoints return
 5. When it is running, select **Simulate completion**.
 6. The orchestrator then issues the next demo workflow step.
 
-The simulator creates a \`DEMO-PC\`, a \`DEMO-INSTRUMENT\`, synthetic heartbeats, task status files, and small JSON result files under the configured shared root.
+The simulator creates a `DEMO-PC`, a `DEMO-INSTRUMENT`, synthetic heartbeats, task status files, and small JSON result files under the configured shared root.
 
 ### Parallel demo campaign and instrument hand-off
 
-On the **Campaigns** page, select **Create parallel demo campaign**. It creates three simulated experiments sharing two virtual instruments: \`DEMO-INSTRUMENT-A\` and \`DEMO-INSTRUMENT-B\`.
+On the **Campaigns** page, select **Create parallel demo campaign**. It creates three simulated experiments sharing two virtual instruments: `DEMO-INSTRUMENT-A` and `DEMO-INSTRUMENT-B`.
 
 1. Start the campaign. The first two experiments should receive tasks on separate instruments in the same scheduling cycle. The third experiment waits for instrument A.
 2. Open **Experiments** and confirm the first two demo tasks.
@@ -429,7 +429,7 @@ On the **Campaigns** page, select **Create parallel demo campaign**. It creates 
 
 This tests campaign scheduling, concurrent tasks, instrument reservations, status-file synchronization, and reservation release without laboratory hardware.
 
-For a real laboratory installation, set \`demo_mode_enabled: false\`. Demo records in an old SQLite database and old demo files in shared storage are not automatically removed by disabling demo mode.
+For a real laboratory installation, set `demo_mode_enabled: false`. Demo records in an old SQLite database and old demo files in shared storage are not automatically removed by disabling demo mode.
 
 ---
 
@@ -452,32 +452,32 @@ The NOMAD page is currently a placeholder. It describes the intended Pending, Up
 
 ## 10. API endpoints
 
-Interactive API documentation is available at \`http://localhost:8000/docs\`.
+Interactive API documentation is available at `http://localhost:8000/docs`.
 
 The main endpoints include:
 
-- \`GET /api/v1/health\`
-- \`GET /api/v1/machines\`
-- \`GET /api/v1/instruments\`
-- \`GET /api/v1/experiments?offset=0&limit=10\`
-- \`GET /api/v1/campaigns\`
-- \`GET /api/v1/campaigns/folders\`
-- \`POST /api/v1/campaigns/import\`
-- \`GET /api/v1/campaigns/{campaign_id}\`
-- \`POST /api/v1/campaigns/{campaign_id}/start\`
-- \`POST /api/v1/campaigns/{campaign_id}/pause\`
-- \`POST /api/v1/campaigns/{campaign_id}/resume\`
-- \`POST /api/v1/campaigns/{campaign_id}/stop\`
-- \`POST /api/v1/campaigns/{campaign_id}/reopen\`
-- \`GET /api/v1/campaigns/{campaign_id}/experiments?offset=0&limit=10\`
-- \`POST /api/v1/experiments/import\`
-- \`POST /api/v1/experiments/{experiment_id}/start\`
-- \`POST /api/v1/experiments/{experiment_id}/pause\`
-- \`POST /api/v1/experiments/{experiment_id}/resume\`
-- \`POST /api/v1/experiments/{experiment_id}/abort\`
-- \`GET /api/v1/tasks\`
+- `GET /api/v1/health`
+- `GET /api/v1/machines`
+- `GET /api/v1/instruments`
+- `GET /api/v1/experiments?offset=0&limit=10`
+- `GET /api/v1/campaigns`
+- `GET /api/v1/campaigns/folders`
+- `POST /api/v1/campaigns/import`
+- `GET /api/v1/campaigns/{campaign_id}`
+- `POST /api/v1/campaigns/{campaign_id}/start`
+- `POST /api/v1/campaigns/{campaign_id}/pause`
+- `POST /api/v1/campaigns/{campaign_id}/resume`
+- `POST /api/v1/campaigns/{campaign_id}/stop`
+- `POST /api/v1/campaigns/{campaign_id}/reopen`
+- `GET /api/v1/campaigns/{campaign_id}/experiments?offset=0&limit=10`
+- `POST /api/v1/experiments/import`
+- `POST /api/v1/experiments/{experiment_id}/start`
+- `POST /api/v1/experiments/{experiment_id}/pause`
+- `POST /api/v1/experiments/{experiment_id}/resume`
+- `POST /api/v1/experiments/{experiment_id}/abort`
+- `GET /api/v1/tasks`
 
-Demo endpoints are under \`/api/v1/demo\` and are available only when demo mode is enabled.
+Demo endpoints are under `/api/v1/demo` and are available only when demo mode is enabled.
 
 ---
 
@@ -486,7 +486,7 @@ Demo endpoints are under \`/api/v1/demo\` and are available only when demo mode 
 ### Before starting a real campaign
 
 - Confirm the Control Center backend and frontend start without errors.
-- Confirm \`shared_root\` is reachable from the Control Center computer.
+- Confirm `shared_root` is reachable from the Control Center computer.
 - Confirm every station agent uses the same shared root.
 - Confirm the station and instrument heartbeat files are being updated.
 - Confirm the required campaign folder appears in the Campaigns import dropdown.
@@ -496,20 +496,20 @@ Demo endpoints are under \`/api/v1/demo\` and are available only when demo mode 
 ### The frontend says the API is unavailable
 
 - Confirm the backend is running on port 8000.
-- Open \`http://localhost:8000/docs\` to check that the API responds.
+- Open `http://localhost:8000/docs` to check that the API responds.
 - Confirm the frontend is running on port 5173 and is using its Vite API proxy.
 
 ### A machine or instrument appears offline
 
 - Confirm the station agent is running.
 - Confirm the station can access the shared root.
-- Check that the expected heartbeat JSON file exists under \`heartbeat/machines/\` or \`heartbeat/instruments/\`.
-- Check that the heartbeat timestamp is recent and \`alive\` is \`true\`.
-- Confirm the machine/instrument IDs match the \`stations\` section in the YAML configuration.
+- Check that the expected heartbeat JSON file exists under `heartbeat/machines/` or `heartbeat/instruments/`.
+- Check that the heartbeat timestamp is recent and `alive` is `true`.
+- Confirm the machine/instrument IDs match the `stations` section in the YAML configuration.
 
 ### Campaign folders do not appear
 
-- Confirm \`campaigns_root\` points to the parent directory of the campaign folders.
+- Confirm `campaigns_root` points to the parent directory of the campaign folders.
 - Confirm the Control Center computer has permission to read that directory.
 - Confirm each campaign contains the expected master YAML and generation manifest files.
 
@@ -519,7 +519,7 @@ A pending task may be waiting for local sample-loading confirmation at the stati
 
 ### Existing test or demo data is present
 
-A new SQLite database does not clean the shared runtime folder. Existing files under \`experiments/\`, \`instructions/\`, \`status/\`, \`heartbeat/\`, and \`data/\` may remain. Review and archive data deliberately; never remove instructions or status files while a station task may still be active.
+A new SQLite database does not clean the shared runtime folder. Existing files under `experiments/`, `instructions/`, `status/`, `heartbeat/`, and `data/` may remain. Review and archive data deliberately; never remove instructions or status files while a station task may still be active.
 
 ---
 
