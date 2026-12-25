@@ -272,14 +272,29 @@ def safe_folder_name(value: str, field_name: str) -> str:
 
 
 def experiment_output_paths(task: dict[str, Any]) -> tuple[Path, Path, Path]:
-    """Create the single shared output directory for this experiment.
+    """Resolve the Orchestrator-selected output destination under shared storage.
 
-    Images and metadata are stored side by side. Instrument IDs are included
-    in filenames so different Stations cannot overwrite one another.
+    Campaign re-imports may assign a new runtime experiment ID while deliberately
+    reusing a previous run's physical output folder. The instruction destination
+    is therefore authoritative; the legacy ID-based path remains a fallback.
     """
-    experiment_id = safe_folder_name(task.get("experiment_id"), "experiment_id")
-    experiment_name = safe_folder_name(task.get("experiment_name"), "experiment_name")
-    experiment_root = SHARED_FOLDER / "data" / experiment_id / f"{experiment_id}_{experiment_name}"
+    destination = task.get("destination")
+    if not destination:
+        destination = (task.get("parameters") or {}).get("output_path")
+
+    if destination:
+        relative = Path(str(destination))
+        if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
+            raise ValueError(f"Unsafe relative task destination: {destination!r}")
+        shared_root = SHARED_FOLDER.resolve()
+        experiment_root = (SHARED_FOLDER / relative).resolve()
+        if experiment_root == shared_root or shared_root not in experiment_root.parents:
+            raise ValueError(f"Task destination escapes shared folder: {destination!r}")
+    else:
+        experiment_id = safe_folder_name(task.get("experiment_id"), "experiment_id")
+        experiment_name = safe_folder_name(task.get("experiment_name"), "experiment_name")
+        experiment_root = SHARED_FOLDER / "data" / experiment_id / f"{experiment_id}_{experiment_name}"
+
     experiment_root.mkdir(parents=True, exist_ok=True)
     return experiment_root, experiment_root, experiment_root
 
