@@ -1,4 +1,5 @@
 import { Activity, Database, FolderOpen, Gauge, LockKeyhole, Server, Settings2, UploadCloud } from 'lucide-react'
+import type { ReactNode } from 'react'
 import './workspace-pages.css'
 
 const stationRows = [
@@ -32,7 +33,7 @@ function ReadOnlyTag() {
   return <span className="workspace-readonly"><LockKeyhole size={13} /> Read only</span>
 }
 
-function SettingsCard({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+function SettingsCard({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
     <section className="workspace-card">
       <div className="workspace-card-heading">
