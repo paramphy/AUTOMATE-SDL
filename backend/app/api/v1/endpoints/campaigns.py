@@ -11,7 +11,14 @@ import yaml
 
 from app.database.session import get_db
 from app.models import Campaign, Experiment, Task, TaskEvent
-from app.services_orchestration import SHARED_ROOT, parse_experiment_yaml
+from app.services_orchestration import (
+    SHARED_ROOT,
+    backup_existing_output,
+    output_conflict_details,
+    parse_experiment_yaml,
+    utcnow,
+    _event,
+)
 from app.core.config import APP_CONFIG
 
 router = APIRouter()
@@ -89,6 +96,7 @@ def serialize_campaign(campaign: Campaign, db: Session):
                     "task_name": failed_task.name,
                     "error": failed_task.error,
                     "status": failed_task.status,
+                    "output_conflict": output_conflict_details(failed_task),
                 }
             current_detail = _experiment_payload(current_exp, db)
     next_query = base_query.filter(Experiment.status.notin_(["completed", "skipped", "aborted"]))
@@ -547,21 +555,187 @@ def resume_campaign(campaign_id: str, db: Session = Depends(get_db)):
 
 @router.post("/{campaign_id}/stop")
 def stop_campaign(campaign_id: str, db: Session = Depends(get_db)):
+    """Stop scheduling without deleting progress or aborting active station tasks."""
     campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
     if not campaign:
         raise HTTPException(404, "Campaign not found.")
     if campaign.status in ("completed", "stopped"):
         raise HTTPException(409, f"Campaign is already {campaign.status}.")
+
     campaign.status = "stopped"
-    campaign.stop_reason = "Stopped by operator."
-    experiments = db.query(Experiment).filter_by(campaign_id=campaign.id).all()
+    campaign.stop_reason = "Stopped by operator; execution can be reopened."
+    experiments = (
+        db.query(Experiment)
+        .filter(Experiment.campaign_id == campaign.id)
+        .order_by(Experiment.campaign_order)
+        .all()
+    )
     for exp in experiments:
-        if exp.status not in ("completed", "skipped", "aborted"):
-            exp.status = "aborted"
-            exp.control_command = "abort"
-    campaign.current_experiment_id = None
+        if exp.status == "running":
+            exp.status = "paused"
+            exp.control_command = "stop"
+        # Preserve queued, needs_attention, paused, completed and historical
+        # aborted states. In particular, do not reset current_step_index/tasks.
+    _set_campaign_pointer(db, campaign)
     db.commit()
     return serialize_campaign(campaign, db)
+
+
+@router.post("/{campaign_id}/reopen")
+def reopen_campaign(campaign_id: str, db: Session = Depends(get_db)):
+    """Reopen a stopped campaign using its existing task history and progress."""
+    campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    if campaign.status != "stopped":
+        raise HTTPException(409, f"Only a stopped campaign can be reopened (current state: {campaign.status}).")
+
+    experiments = (
+        db.query(Experiment)
+        .filter(Experiment.campaign_id == campaign.id)
+        .order_by(Experiment.campaign_order)
+        .all()
+    )
+    has_attention = False
+    for exp in experiments:
+        if exp.status in ("completed", "skipped"):
+            continue
+
+        latest_task = (
+            db.query(Task)
+            .filter(Task.experiment_id == exp.id)
+            .order_by(Task.id.desc())
+            .first()
+        )
+        latest_status = latest_task.status if latest_task else None
+
+        # Older versions marked every unfinished child experiment as aborted
+        # when a campaign was stopped. Recover those rows from their actual
+        # task history rather than resetting or recreating their tasks.
+        if exp.status == "aborted":
+            if latest_status in ("failed", "blocked", "cancelled"):
+                exp.status = "needs_attention"
+            elif latest_task is None:
+                exp.status = "queued"
+            else:
+                exp.status = "paused"
+            exp.control_command = "resume"
+        elif exp.status == "running":
+            exp.status = "paused"
+            exp.control_command = "resume"
+
+        # A task may have finished or failed while the campaign was stopped.
+        # Reconcile its last status before allowing the operator to resume.
+        if latest_status in ("failed", "blocked", "cancelled") and exp.status not in ("completed", "skipped"):
+            exp.status = "needs_attention"
+            has_attention = True
+        elif exp.status == "needs_attention":
+            has_attention = True
+
+    unfinished = [exp for exp in experiments if exp.status not in ("completed", "skipped")]
+    if not unfinished:
+        campaign.status = "completed"
+        campaign.current_experiment_id = None
+    else:
+        campaign.status = "needs_attention" if has_attention else "paused"
+        _set_campaign_pointer(db, campaign)
+    campaign.stop_reason = None
+    db.commit()
+    return serialize_campaign(campaign, db)
+
+
+class OutputConflictResolution(BaseModel):
+    task_id: str
+    action: str
+
+
+@router.post("/{campaign_id}/experiments/{experiment_id}/resolve-output")
+def resolve_campaign_output_conflict(
+    campaign_id: str,
+    experiment_id: str,
+    payload: OutputConflictResolution,
+    db: Session = Depends(get_db),
+):
+    """Replace a conflicting output (backing up prior files) or stop this experiment."""
+    campaign = db.query(Campaign).filter_by(campaign_id=campaign_id).first()
+    exp = db.query(Experiment).filter_by(
+        experiment_id=experiment_id,
+        campaign_id=campaign.id if campaign else -1,
+    ).first()
+    if not campaign or not exp:
+        raise HTTPException(404, "Campaign experiment not found.")
+    if campaign.status != "needs_attention" or exp.status != "needs_attention":
+        raise HTTPException(409, "The campaign must be awaiting attention for this experiment.")
+    if payload.action not in ("replace", "stop"):
+        raise HTTPException(422, "Action must be 'replace' or 'stop'.")
+
+    task = (
+        db.query(Task)
+        .filter(Task.experiment_id == exp.id, Task.task_id == payload.task_id)
+        .order_by(Task.id.desc())
+        .first()
+    )
+    conflict = output_conflict_details(task)
+    if conflict is None:
+        raise HTTPException(409, "The selected task is not awaiting an output-conflict decision.")
+
+    backup_destination = None
+    if payload.action == "replace":
+        try:
+            backup_destination = backup_existing_output(task.destination or "", task.task_id or "")
+        except Exception as exc:
+            raise HTTPException(409, f"Could not preserve the existing output before replacement: {exc}")
+        task.status = "cancelled"
+        task.completed_at = utcnow()
+        exp.retry_step_index = int(conflict.get("step_index", max(0, exp.current_step_index - 1)))
+        exp.status = "running"
+        exp.control_command = "run"
+        _event(
+            db,
+            task,
+            "output_replacement_approved",
+            f"Existing output moved to backup: {backup_destination or 'No existing path remained to back up.'}",
+        )
+    else:
+        task.status = "cancelled"
+        task.completed_at = utcnow()
+        exp.status = "skipped"
+        exp.control_command = "stop"
+        _event(db, task, "output_conflict_stopped", "Operator stopped this experiment instead of replacing its existing output.")
+
+    remaining_attention = (
+        db.query(Experiment)
+        .filter(Experiment.campaign_id == campaign.id, Experiment.status == "needs_attention")
+        .first()
+    )
+    if remaining_attention is not None:
+        campaign.status = "needs_attention"
+        _set_campaign_pointer(db, campaign)
+    else:
+        for other in db.query(Experiment).filter_by(campaign_id=campaign.id).all():
+            if other.status == "paused":
+                other.status = "running"
+                other.control_command = "resume"
+        unfinished = (
+            db.query(Experiment)
+            .filter(
+                Experiment.campaign_id == campaign.id,
+                Experiment.status.notin_(["completed", "skipped", "aborted"]),
+            )
+            .first()
+        )
+        if unfinished is None:
+            campaign.status = "completed"
+            campaign.current_experiment_id = None
+        else:
+            campaign.status = "running"
+            _set_campaign_pointer(db, campaign)
+
+    db.commit()
+    return {
+        "campaign": serialize_campaign(campaign, db),
+        "backup_destination": backup_destination,
+    }
 
 
 @router.post("/{campaign_id}/experiments/{experiment_id}/retry")
