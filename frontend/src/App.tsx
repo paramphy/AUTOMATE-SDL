@@ -278,14 +278,19 @@ export default function App(){
   if(label==='stop'&&!window.confirm('Stop this campaign? Progress and task history will be preserved. Tasks already issued to stations may continue.'))return
   setBusyAction(id+':'+label);setNotice('')
   try{
+   let restartStatus:string|undefined
    if(retryMatch)await api.campaignRetry(id,retryMatch[1])
    else if(skipMatch)await api.campaignSkip(id,skipMatch[1])
    else if(action==='start')await api.campaignStart(id)
    else if(action==='pause')await api.campaignPause(id)
    else if(action==='resume')await api.campaignResume(id)
    else if(action==='stop')await api.campaignStop(id)
-   else if(action==='reopen')await api.campaignReopen(id)
-   setNotice(retryMatch?'Retry requested. A new task attempt will be created.':skipMatch?'Experiment skipped; campaign will continue.':action==='reopen'?'Campaign reopened in a paused state. Press Resume to continue.':'Campaign '+id+': '+action+' command accepted.')
+   else if(action==='restart')restartStatus=(await api.campaignRestart(id)).status
+   const message=retryMatch?'Retry requested. A new task attempt will be created.':
+    skipMatch?'Experiment skipped; campaign will continue.':
+    action==='restart'?(restartStatus==='running'?'Campaign restarted from its saved progress.':'Campaign reopened, but an unresolved task needs operator attention before it can resume.'):
+    'Campaign '+id+': '+action+' command accepted.'
+   setNotice(message)
    await load()
    if(selectedCampaign===id)await loadCampaignPage(id,campaignOffset)
   }catch(err){setNotice(err instanceof Error?err.message:'Campaign action failed.')}
