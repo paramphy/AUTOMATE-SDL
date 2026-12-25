@@ -82,6 +82,7 @@ def serialize_campaign(campaign: Campaign, db: Session):
                 current_failure = {
                     "experiment_id": current_exp.experiment_id,
                     "source_experiment_id": current_exp.source_experiment_id,
+                    "experiment_name": current_exp.name,
                     "task_id": failed_task.task_id,
                     "step_id": failed_task.step_id,
                     "task_name": failed_task.name,
@@ -131,104 +132,280 @@ def _set_campaign_pointer(db: Session, campaign: Campaign):
 
 
 class CampaignImport(BaseModel):
-    campaign_id: str
+    # New clients identify the descriptive storage directory explicitly.
+    # campaign_id remains accepted for compatibility with the previous API.
+    campaign_folder: str | None = None
+    campaign_id: str | None = None
 
-def _safe_campaign_dir(campaign_id: str) -> Path:
+
+def _campaign_files(folder: Path):
+    master_path = folder / "campaign_master.yaml"
+    if not master_path.is_file():
+        master_path = folder / "experiment_setup.yaml"
+    manifest_path = folder / "experiments" / "generation_manifest.yaml"
+    return master_path, manifest_path
+
+
+def _campaign_metadata(folder: Path):
+    master_path, manifest_path = _campaign_files(folder)
+    if not master_path.is_file() or not manifest_path.is_file():
+        return None
+    master = yaml.safe_load(master_path.read_text(encoding="utf-8")) or {}
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+    if not isinstance(master, dict) or not isinstance(manifest, dict):
+        raise ValueError("Campaign master and generation manifest must contain YAML mappings.")
+    meta = master.get("campaign") or {}
+    if not isinstance(meta, dict):
+        raise ValueError("The campaign section in campaign_master.yaml must be a mapping.")
+    campaign_id = str(
+        meta.get("id")
+        or meta.get("campaign_id")
+        or master.get("campaign_id")
+        or manifest.get("campaign_id")
+        or folder.name
+    ).strip()
+    campaign_name = str(
+        meta.get("campaign_name")
+        or meta.get("name")
+        or master.get("campaign_name")
+        or folder.name
+    ).strip()
+    return master_path, manifest_path, master, manifest, meta, campaign_id, campaign_name
+
+
+def _safe_campaign_dir(folder_name: str) -> Path:
     import re
-    if not campaign_id or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{2,79}", campaign_id):
-        raise HTTPException(422, "Campaign ID must contain 3–80 letters, numbers, underscores or hyphens.")
+
+    if (
+        not folder_name
+        or folder_name in {".", ".."}
+        or folder_name.endswith(".")
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{1,179}", folder_name)
+    ):
+        raise HTTPException(422, "Campaign folder name contains unsupported characters.")
     root = _campaign_root().resolve()
-    candidate = (root / campaign_id).resolve()
+    raw_candidate = root / folder_name
+    if raw_candidate.is_symlink():
+        raise HTTPException(404, f"Campaign folder '{folder_name}' was not found under configured campaigns_root.")
+    candidate = raw_candidate.resolve()
     if root not in candidate.parents or not candidate.is_dir():
-        raise HTTPException(404, f"Campaign folder '{campaign_id}' was not found under configured campaigns_root.")
+        raise HTTPException(404, f"Campaign folder '{folder_name}' was not found under configured campaigns_root.")
     return candidate
+
+
+def _resolve_campaign_dir(selector: str) -> Path:
+    """Resolve either a descriptive folder name or a stable campaign ID.
+
+    Folder names are preferred. Stable-ID lookup preserves compatibility with
+    older API clients that only know the campaign ID from campaign metadata.
+    """
+    try:
+        return _safe_campaign_dir(selector)
+    except HTTPException as direct_error:
+        if direct_error.status_code != 404:
+            raise
+
+    root = _campaign_root().resolve()
+    matches = []
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        raise HTTPException(503, "Could not read campaign folders from configured campaigns_root.")
+
+    for entry in entries:
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        try:
+            metadata = _campaign_metadata(entry)
+        except Exception:
+            continue
+        if metadata and metadata[5] == selector:
+            matches.append(entry.resolve())
+
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise HTTPException(409, f"More than one campaign folder declares campaign ID '{selector}'.")
+    raise HTTPException(404, f"No campaign folder or stable campaign ID '{selector}' was found.")
+
+
+def _manifest_experiment_entries(manifest: dict):
+    """Return normalized manifest entries, supporting both new and legacy layouts."""
+    entries = manifest.get("experiments")
+    if isinstance(entries, list) and entries:
+        normalized = []
+        for item in entries:
+            if not isinstance(item, dict):
+                raise ValueError("Every generation_manifest.experiments item must be a mapping.")
+            normalized.append({
+                "experiment_id": item.get("experiment_id"),
+                "experiment_name": item.get("experiment_name"),
+                "directory": item.get("directory"),
+                "setup_file": item.get("setup_file") or "experiment_setup.yaml",
+            })
+        return normalized
+
+    experiment_ids = manifest.get("experiment_ids") or []
+    if not isinstance(experiment_ids, list) or not experiment_ids:
+        raise ValueError("Generation manifest contains no experiments or experiment_ids.")
+    return [
+        {
+            "experiment_id": experiment_id,
+            "experiment_name": None,
+            "directory": str(experiment_id),
+            "setup_file": "experiment_setup.yaml",
+        }
+        for experiment_id in experiment_ids
+    ]
+
+
+def _safe_experiment_setup(experiments_root: Path, directory: str, setup_file: str) -> Path:
+    import re
+
+    safe_component = r"[A-Za-z0-9][A-Za-z0-9_.-]{1,179}"
+    if (
+        not re.fullmatch(safe_component, directory)
+        or directory in {".", ".."}
+        or directory.endswith(".")
+    ):
+        raise ValueError(f"Unsupported experiment directory in generation manifest: {directory!r}")
+    if (
+        not re.fullmatch(safe_component, setup_file)
+        or setup_file in {".", ".."}
+        or setup_file.endswith(".")
+    ):
+        raise ValueError(f"Unsupported experiment setup filename: {setup_file!r}")
+
+    experiment_dir = experiments_root / directory
+    if experiment_dir.is_symlink():
+        raise ValueError(f"Experiment directory must not be a symbolic link: {directory}")
+    resolved_root = experiments_root.resolve()
+    resolved_dir = experiment_dir.resolve()
+    if resolved_dir.parent != resolved_root or not resolved_dir.is_dir():
+        raise ValueError(f"Experiment directory is missing or outside the campaign: {directory}")
+    source_path = resolved_dir / setup_file
+    if source_path.is_symlink() or not source_path.is_file():
+        raise ValueError(f"Missing experiment setup: experiments/{directory}/{setup_file}")
+    resolved_path = source_path.resolve()
+    if resolved_path.parent != resolved_dir:
+        raise ValueError(f"Experiment setup file resolves outside its experiment directory: {setup_file}")
+    return resolved_path
+
 
 @router.get("")
 def list_campaigns(db: Session = Depends(get_db)):
     return [serialize_campaign(c, db) for c in db.query(Campaign).order_by(Campaign.created_at.desc()).all()]
 
+
 @router.post("/import", status_code=201)
 def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
-    folder = _safe_campaign_dir(payload.campaign_id)
-    master_path = folder / "campaign_master.yaml"
-    if not master_path.is_file():
-        master_path = folder / "experiment_setup.yaml"
-    manifest_path = folder / "experiments" / "generation_manifest.yaml"
-    if not master_path.is_file() or not manifest_path.is_file():
+    selector = str(payload.campaign_folder or payload.campaign_id or "").strip()
+    if not selector:
+        raise HTTPException(422, "Provide campaign_folder (preferred) or campaign_id.")
+    folder = _resolve_campaign_dir(selector)
+    metadata = _campaign_metadata(folder)
+    if metadata is None:
         raise HTTPException(422, "Campaign must contain campaign_master.yaml and experiments/generation_manifest.yaml.")
+
+    master_path, manifest_path, master, manifest, meta, campaign_id, campaign_name = metadata
     try:
-        master = yaml.safe_load(master_path.read_text(encoding="utf-8")) or {}
-        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
-        meta = master.get("campaign") or {}
-        campaign_id = str(meta.get("id") or manifest.get("campaign_id") or folder.name)
-        experiment_ids = manifest.get("experiment_ids") or []
-        if not isinstance(experiment_ids, list) or not experiment_ids:
-            raise ValueError("Generation manifest contains no experiment_ids.")
-        if str(manifest.get("campaign_id") or campaign_id) != campaign_id:
-            raise ValueError("Campaign ID differs between master YAML and generation manifest.")
-        if campaign_id != folder.name:
-            raise ValueError("Campaign ID in metadata must match its shared-storage folder name.")
-        import re
-        if len(set(map(str, experiment_ids))) != len(experiment_ids):
-            raise ValueError("Generation manifest contains duplicate experiment IDs.")
+        manifest_campaign_id = str(manifest.get("campaign_id") or campaign_id).strip()
+        if manifest_campaign_id != campaign_id:
+            raise ValueError("Campaign ID differs between campaign master YAML and generation manifest.")
+
+        entries = _manifest_experiment_entries(manifest)
+        experiments_root = folder / "experiments"
         prepared = []
-        for order, source_id in enumerate(experiment_ids, 1):
-            source_id = str(source_id)
+        source_ids = set()
+        directories = set()
+        for order, entry in enumerate(entries, 1):
+            source_id = str(entry.get("experiment_id") or "").strip()
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", source_id):
                 raise ValueError(f"Unsupported experiment ID in generation manifest: {source_id!r}")
-            source_path = folder / "experiments" / source_id / "experiment_setup.yaml"
-            if not source_path.is_file():
-                raise ValueError(f"Missing experiment setup: experiments/{source_id}/experiment_setup.yaml")
-            doc = yaml.safe_load(source_path.read_text(encoding="utf-8")) or {}
+            if source_id in source_ids:
+                raise ValueError(f"Generation manifest contains duplicate experiment ID: {source_id}")
+            source_ids.add(source_id)
+
+            directory = str(entry.get("directory") or source_id).strip()
+            setup_file = str(entry.get("setup_file") or "experiment_setup.yaml").strip()
+            if directory in directories:
+                raise ValueError(f"Generation manifest maps more than one experiment to directory: {directory}")
+            directories.add(directory)
+
+            source_path = _safe_experiment_setup(experiments_root, directory, setup_file)
+            source_yaml = source_path.read_text(encoding="utf-8")
+            doc = yaml.safe_load(source_yaml) or {}
+            if not isinstance(doc, dict):
+                raise ValueError(f"Experiment setup must contain a YAML mapping: {source_path}")
             yaml_experiment_id = str(doc.get("experiment_id") or "").strip()
             if yaml_experiment_id != source_id:
                 raise ValueError(
-                    f"Experiment ID mismatch in {source_path}: "
-                    f"the YAML declares {yaml_experiment_id!r}, "
-                    f"but generation_manifest.yaml lists {source_id!r}. "
-                    "Regenerate the experiment set or correct this setup file."
+                    f"Experiment ID mismatch in {source_path}: the YAML declares "
+                    f"{yaml_experiment_id!r}, but generation_manifest.yaml lists {source_id!r}."
                 )
-            if str(doc.get("campaign_id") or campaign_id) != campaign_id:
+            doc_campaign_id = str(doc.get("campaign_id") or campaign_id).strip()
+            if doc_campaign_id != campaign_id:
                 raise ValueError(f"Experiment {source_id} references another campaign.")
-            # Keep the Campaign Manager YAML byte-for-byte as the source record.
-            # Experiment IDs restart for every campaign, so use a compact,
-            # stable campaign fingerprint for the internal runtime identifier.
+
+            manifest_name = str(entry.get("experiment_name") or "").strip()
+            yaml_name = str(doc.get("experiment_name") or doc.get("name") or "").strip()
+            if manifest_name and yaml_name and manifest_name != yaml_name:
+                raise ValueError(
+                    f"Experiment name mismatch for {source_id}: manifest has {manifest_name!r}, "
+                    f"but setup YAML has {yaml_name!r}."
+                )
+            experiment_name = manifest_name or yaml_name or source_id
+
             runtime_suffix = hashlib.sha256(campaign_id.encode("utf-8")).hexdigest()[:12]
             runtime_id = f"{source_id}__{runtime_suffix}"
-            source_yaml = source_path.read_text(encoding="utf-8")
             parse_experiment_yaml(source_yaml)
-            prepared.append((runtime_id, source_id, source_yaml, doc, order, source_path))
+            prepared.append((runtime_id, source_id, experiment_name, source_yaml, order, source_path))
     except Exception as exc:
         raise HTTPException(422, f"Campaign validation failed: {exc}")
+
     if db.query(Campaign).filter_by(campaign_id=campaign_id).first():
         raise HTTPException(409, f"Campaign {campaign_id} has already been imported.")
-    duplicates = [runtime_id for runtime_id, *_ in prepared if db.query(Experiment).filter_by(experiment_id=runtime_id).first()]
+    duplicates = [
+        runtime_id for runtime_id, *_ in prepared
+        if db.query(Experiment).filter_by(experiment_id=runtime_id).first()
+    ]
     if duplicates:
         raise HTTPException(409, f"Some campaign experiments are already imported: {', '.join(duplicates[:5])}")
+
     campaign = Campaign(
-        campaign_id=campaign_id, name=str(meta.get("name") or campaign_id),
-        description=meta.get("objective"), yaml_path=str(master_path), status="imported",
-        execution_order=json.dumps([item[1] for item in prepared]), failure_policy="pause"
+        campaign_id=campaign_id,
+        name=campaign_name or campaign_id,
+        description=meta.get("objective"),
+        yaml_path=str(master_path),
+        status="imported",
+        execution_order=json.dumps([item[1] for item in prepared]),
+        failure_policy="pause",
     )
     db.add(campaign)
     db.flush()
-    for runtime_id, source_id, source_yaml, doc, order, source_path in prepared:
+    for runtime_id, source_id, experiment_name, source_yaml, order, source_path in prepared:
         db.add(Experiment(
-            experiment_id=runtime_id, source_experiment_id=source_id, name=source_id,
-            campaign_id=campaign.id, campaign_order=order, status="queued",
-            source_yaml=source_yaml, source_path=str(source_path),
+            experiment_id=runtime_id,
+            source_experiment_id=source_id,
+            name=experiment_name,
+            campaign_id=campaign.id,
+            campaign_order=order,
+            status="queued",
+            source_yaml=source_yaml,
+            source_path=str(source_path),
+            # Preserve the existing stable-ID-based station output convention.
             data_path=str(SHARED_ROOT / "data" / runtime_id),
-            control_command="run", current_step_index=0
+            control_command="run",
+            current_step_index=0,
         ))
     db.commit()
     db.refresh(campaign)
     return serialize_campaign(campaign, db)
 
+
 @router.get("/folders")
 def list_campaign_folders(db: Session = Depends(get_db)):
-    """List importable campaign folders from the configured shared-storage root."""
-    import re
-
+    """List importable campaign folders, exposing both folder name and stable ID."""
     root = _campaign_root()
     try:
         root = root.resolve(strict=True)
@@ -237,10 +414,7 @@ def list_campaign_folders(db: Session = Depends(get_db)):
     if not root.is_dir():
         raise HTTPException(503, "Configured campaigns_root is not a directory.")
 
-    imported_ids = {
-        campaign_id
-        for (campaign_id,) in db.query(Campaign.campaign_id).all()
-    }
+    imported_ids = {campaign_id for (campaign_id,) in db.query(Campaign.campaign_id).all()}
     folders = []
     try:
         entries = sorted(root.iterdir(), key=lambda path: path.name.casefold())
@@ -252,21 +426,21 @@ def list_campaign_folders(db: Session = Depends(get_db)):
             continue
         try:
             resolved_folder = folder.resolve(strict=True)
-        except (OSError, RuntimeError):
-            continue
-        if resolved_folder.parent != root:
-            continue
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{2,79}", folder.name):
-            continue
-        master_path = resolved_folder / "campaign_master.yaml"
-        if not master_path.is_file():
-            master_path = resolved_folder / "experiment_setup.yaml"
-        manifest_path = resolved_folder / "experiments" / "generation_manifest.yaml"
-        if not master_path.is_file() or not manifest_path.is_file():
+            if resolved_folder.parent != root:
+                continue
+            metadata = _campaign_metadata(resolved_folder)
+            if metadata is None:
+                continue
+            _, _, _, manifest, _, campaign_id, campaign_name = metadata
+            if not (manifest.get("experiments") or manifest.get("experiment_ids")):
+                continue
+        except Exception:
             continue
         folders.append({
-            "campaign_id": folder.name,
-            "is_imported": folder.name in imported_ids,
+            "folder_name": folder.name,
+            "campaign_id": campaign_id,
+            "campaign_name": campaign_name,
+            "is_imported": campaign_id in imported_ids,
         })
     return folders
 
