@@ -1246,9 +1246,8 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
         assert third_experiment.status == "running", (
             f"Waiting experiment status is {third_experiment.status}"
         )
-        assert instrument_available, (
-            f"Instrument A still appears reserved: "
-            f"{[(task.instrument_id, task.status) for task in db.query(Task).all()]}"
+        assert not instrument_available, (
+            "The waiting experiment should reserve instrument A immediately after hand-off."
         )
         assert third_experiment.current_step_index == 0, (
             f"Waiting experiment unexpectedly advanced to step {third_experiment.current_step_index}"
