@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 import yaml
 from sqlalchemy.orm import Session
-from app.core.config import (APP_CONFIG, SHARED_ROOT, HEARTBEAT_STALE_SECONDS, MONITOR_INTERVAL_SECONDS, INSTRUCTION_DIRECTORY, STATUS_DIRECTORY, HEARTBEAT_DIRECTORY, EXPERIMENTS_DIRECTORY)
+from app.core.config import (APP_CONFIG, SHARED_ROOT, HEARTBEAT_STALE_SECONDS, MONITOR_INTERVAL_SECONDS, INSTRUCTION_DIRECTORY, STATUS_DIRECTORY, HEARTBEAT_DIRECTORY, EXPERIMENTS_DIRECTORY, OUTPUT_DIRECTORY)
 from app.database.session import SessionLocal
 from app.models import Campaign, Experiment, Task, TaskEvent, Machine, Instrument
 
@@ -155,6 +155,30 @@ def output_conflict_message(task: Task | None) -> str | None:
     return str(task.error)[len(OUTPUT_CONFLICT_PREFIX):].strip()
 
 
+def _experiment_data_root(exp: Experiment) -> Path:
+    """Resolve the experiment's configured output root inside shared storage."""
+    configured = Path(exp.data_path) if exp.data_path else Path(OUTPUT_DIRECTORY) / exp.experiment_id
+    if not configured.is_absolute():
+        configured = SHARED_ROOT / configured
+    root = Path(SHARED_ROOT).resolve()
+    resolved = configured.resolve()
+    if resolved == root or root not in resolved.parents:
+        raise ValueError(f"Experiment data_path escapes shared_root: {configured}")
+    return resolved
+
+
+def _task_output_destination(exp: Experiment, experiment_type: str) -> str:
+    """Build the legacy station output layout under this run's selected data root.
+
+    A re-import may deliberately reuse a previous experiment's data root while
+    retaining a new runtime experiment ID. The destination is therefore based
+    on data_path, not on the new runtime ID.
+    """
+    data_root = _experiment_data_root(exp)
+    relative_root = data_root.relative_to(Path(SHARED_ROOT).resolve())
+    return (relative_root / f"{data_root.name}_{experiment_type}").as_posix()
+
+
 def _destination_path(destination: str) -> Path:
     """Resolve a relative station output destination inside the shared root."""
     relative = Path(destination)
@@ -178,8 +202,7 @@ def _instruction_payload(exp: Experiment, task: Task) -> dict:
         or ("rgb" if str(task.operation or "").lower() == "camera.capture" else task.step_id.lower())
     )
     parameters = dict(task.parameters or {})
-    if str(task.operation or "").lower() != "camera.capture":
-        parameters.setdefault("output_path", task.destination)
+    parameters.setdefault("output_path", task.destination)
     machine_id = task.machine.machine_id if task.machine else step["machine_id"]
     return {
         "protocol_version": "1.0",
@@ -189,7 +212,8 @@ def _instruction_payload(exp: Experiment, task: Task) -> dict:
         "experiment_name": str(step.get("experiment_name") or experiment_type),
         "experiment_type": experiment_type,
         "source_experiment_id": exp.source_experiment_id or exp.experiment_id,
-        "campaign_id": exp.campaign.campaign_id if exp.campaign else None,
+        "campaign_id": (exp.campaign.source_campaign_id or exp.campaign.campaign_id) if exp.campaign else None,
+        "campaign_run_id": exp.campaign.campaign_id if exp.campaign else None,
         "experiment_id": exp.experiment_id,
         "sample_id": step.get("sample_id") or doc.get("sample_id"),
         "step_id": task.step_id,
@@ -527,7 +551,7 @@ def _create_next_task(db: Session, exp: Experiment):
         step.get("experiment_type")
         or ("rgb" if str(step.get("operation") or "").lower() == "camera.capture" else step["step_id"].lower())
     )
-    destination = f"data/{exp.experiment_id}/{exp.experiment_id}_{experiment_type}"
+    destination = _task_output_destination(exp, experiment_type)
     destination_path = _destination_path(destination)
     task_id = f"task-{exp.experiment_id}-{next_index + 1:03d}-{uuid.uuid4().hex[:8]}"
 
