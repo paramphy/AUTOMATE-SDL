@@ -3,7 +3,7 @@ import type {ReactNode} from 'react'
 import {Link,NavLink,Route,Routes,useLocation} from 'react-router-dom'
 import {Activity,AlertCircle,ArrowRight,Boxes,CheckCircle2,ChevronLeft,ChevronRight,Clock,Cpu,Database,FlaskConical,Gauge,LayoutDashboard,LoaderCircle,Menu,Pause,Play,RefreshCw,RotateCcw,Settings,SkipForward,Square,Upload} from 'lucide-react'
 import {api} from './api'
-import type {Campaign,CampaignExperimentsPage,CampaignFolder,Experiment,Health,Instrument,Machine,PlannedStep,Task} from './types'
+import type {Campaign,CampaignExperimentsPage,CampaignFolder,Experiment,Health,Instrument,Machine,OutputConflict,PlannedStep,Task} from './types'
 
 const PAGE_SIZE=10
 const nav=[['/','Dashboard',LayoutDashboard],['/campaigns','Campaigns',FlaskConical],['/experiments','Experiments',Activity],['/machines','Machines',Cpu],['/instruments','Instruments',Boxes],['/tasks','Tasks & Queue',Gauge],['/data','Data & Files',Database],['/settings','Settings',Settings]] as const
@@ -16,6 +16,27 @@ function Pill({value}:{value:string}){return <span className={'pill '+normalized
 function Empty({children}:{children:ReactNode}){return <div className="empty">{children}</div>}
 function Stat({icon,label,value,hint}:{icon:ReactNode;label:string;value:number;hint:string}){return <div className="stat"><div>{icon}</div><small>{label}</small><strong>{value.toLocaleString()}</strong><em>{hint}</em></div>}
 function PageHeading({title,description,aside}:{title:string;description:string;aside?:ReactNode}){return <div className="intro"><div><h2>{title}</h2><p>{description}</p></div>{aside}</div>}
+
+function OutputConflictModal({experimentName,conflict,scope,busy,onResolve}:{experimentName:string;conflict:OutputConflict;scope:'campaign'|'standalone';busy:boolean;onResolve:(action:'replace'|'stop')=>void}){
+ const checkFailed=conflict.code==='output_check_failed'
+ return <div className="output-conflict-backdrop" role="presentation">
+  <section className="output-conflict-modal" role="dialog" aria-modal="true" aria-labelledby="output-conflict-title">
+   <div className="output-conflict-icon"><AlertCircle size={23}/></div>
+   <h2 id="output-conflict-title">{checkFailed?'Output directory could not be checked':'Experiment output already exists'}</h2>
+   <p><b>{experimentName}</b></p>
+   <p>{conflict.message}</p>
+   <code>{conflict.destination}</code>
+   <div className="output-conflict-note">Replace moves the existing output folder to a timestamped backup before issuing a new task. Existing files are not deleted.</div>
+   <div className="output-conflict-actions">
+    <button className="action primary" disabled={busy} onClick={()=>onResolve('replace')}>{checkFailed?'Recheck and continue':'Back up existing output and replace'}</button>
+    <button className="action danger" disabled={busy} onClick={()=>onResolve('stop')}>{scope==='campaign'?'Stop this experiment (skip it)':'Stop experiment'}</button>
+   </div>
+   {scope==='campaign'&&<small>Stopping this campaign experiment skips it; the remaining campaign experiments can continue.</small>}
+   {busy&&<small>Applying your decision…</small>}
+  </section>
+ </div>
+}
+
 
 function Pagination({offset,limit,total,onChange}:{offset:number;limit:number;total:number;onChange:(next:number)=>void}){
  const pages=Math.max(1,Math.ceil(total/limit))
@@ -78,10 +99,10 @@ function TaskRows({tasks}:{tasks:Task[]}){
  </div>
 }
 
-function ExperimentCard({experiment,actionBusy,onStandaloneControl,onDemoTaskAction}:{experiment:Experiment;actionBusy:string;onStandaloneControl:(id:string,action:'start'|'pause'|'resume'|'abort')=>void;onDemoTaskAction:(taskId:string,action:'confirm'|'complete')=>void}){
+function ExperimentCard({experiment,actionBusy,onStandaloneControl,onDemoTaskAction,onResolveOutputConflict}:{experiment:Experiment;actionBusy:string;onStandaloneControl:(id:string,action:'start'|'pause'|'resume'|'stop'|'reopen'|'retry')=>void;onDemoTaskAction:(taskId:string,action:'confirm'|'complete')=>void;onResolveOutputConflict:(id:string,taskId:string,action:'replace'|'stop')=>void}){
  const state=normalized(experiment.status)
  const campaignManaged=Boolean(experiment.campaign_id)
- const terminal=['completed','aborted','skipped'].includes(state)
+ const terminal=['completed','skipped'].includes(state)
  const busy=Boolean(actionBusy)
  return <section className="panel experiment-card">
   <div className="experiment-head">
@@ -90,13 +111,21 @@ function ExperimentCard({experiment,actionBusy,onStandaloneControl,onDemoTaskAct
   </div>
   {campaignManaged&&<p className="managed-note">Managed by campaign {experiment.campaign_id}. Use the Campaigns tab for execution controls.</p>}
   {!campaignManaged&&<div className="experiment-control-panel">
-   <div className="experiment-control-heading"><b>Experiment controls</b><small>{state==='paused'?'Workflow paused — no new tasks will be issued.':state==='aborted'?'Workflow permanently aborted.':state==='completed'?'All experiment steps completed.':state==='running'?'Workflow running; stations execute their tasks independently.':'Ready for standalone execution.'}</small></div>
+   <div className="experiment-control-heading"><b>Experiment controls</b><small>{state==='paused'?'Workflow paused — no new tasks will be issued.':state==='stopped'?'Workflow stopped. Progress is retained and can be reopened.':state==='aborted'?'Previously aborted. Existing task history can be reopened.':state==='needs_attention'?'Operator decision required before the workflow can continue.':state==='completed'?'All experiment steps completed.':state==='running'?'Workflow running; stations execute their tasks independently.':'Ready for standalone execution.'}</small></div>
    <div className="experiment-actions">
     <button className="action primary" disabled={busy||!['ready','planned'].includes(state)} onClick={()=>onStandaloneControl(experiment.experiment_id,'start')}><Play size={13}/> Run</button>
     <button className="action" disabled={busy||state!=='running'} onClick={()=>onStandaloneControl(experiment.experiment_id,'pause')}><Pause size={13}/> Pause</button>
     <button className="action primary" disabled={busy||state!=='paused'} onClick={()=>onStandaloneControl(experiment.experiment_id,'resume')}><Play size={13}/> Resume</button>
-    <button className="action danger" disabled={busy||terminal} onClick={()=>onStandaloneControl(experiment.experiment_id,'abort')}><Square size={12}/> Abort</button>
+    {['stopped','aborted'].includes(state)
+     ? <button className="action primary" disabled={busy} onClick={()=>onStandaloneControl(experiment.experiment_id,'reopen')}><RotateCcw size={13}/> Reopen</button>
+     : <button className="action danger" disabled={busy||terminal||state==='stopped'} onClick={()=>onStandaloneControl(experiment.experiment_id,'stop')}><Square size={12}/> Stop</button>}
+    {state==='needs_attention'&&!experiment.output_conflict&&<button className="action primary" disabled={busy} onClick={()=>onStandaloneControl(experiment.experiment_id,'retry')}><RotateCcw size={13}/> Retry last task</button>}
    </div>
+  </div>}
+  {experiment.status==='needs_attention'&&experiment.current_failure&&!experiment.output_conflict&&<div className="failure-panel">
+   <div className="failure-heading"><AlertCircle size={17}/><b>Experiment needs attention</b></div>
+   <p>{experiment.current_failure.error||'The last station task needs operator review.'}</p>
+   <small>{experiment.current_failure.task_id} · {experiment.current_failure.status}</small>
   </div>}
   <WorkflowDiagram tasks={experiment.tasks||[]} plannedSteps={experiment.planned_steps||[]}/>
   <TaskRows tasks={experiment.tasks||[]}/>
@@ -107,20 +136,29 @@ function ExperimentCard({experiment,actionBusy,onStandaloneControl,onDemoTaskAct
     {normalized(task.status)==='running'&&<button className="action" disabled={busy} onClick={()=>onDemoTaskAction(task.task_id,'complete')}>Simulate completion</button>}
    </div>
   </div>)}
+  {experiment.output_conflict&&experiment.current_failure?.task_id&&<OutputConflictModal
+   experimentName={experiment.name}
+   conflict={experiment.output_conflict}
+   scope="standalone"
+   busy={busy}
+   onResolve={action=>onResolveOutputConflict(experiment.experiment_id,experiment.current_failure!.task_id,action)}
+  />}
  </section>
 }
 
-function CampaignControls({campaign,busy,onAction}:{campaign:Campaign;busy:boolean;onAction:(id:string,action:'start'|'pause'|'resume'|'stop')=>void}){
+function CampaignControls({campaign,busy,onAction}:{campaign:Campaign;busy:boolean;onAction:(id:string,action:'start'|'pause'|'resume'|'stop'|'reopen')=>void}){
  const state=normalized(campaign.status)
  return <div className="campaign-actions">
   <button className="action primary" disabled={busy||state!=='imported'} onClick={()=>onAction(campaign.campaign_id,'start')}><Play size={13}/> Start campaign</button>
   <button className="action" disabled={busy||state!=='running'} onClick={()=>onAction(campaign.campaign_id,'pause')}><Pause size={13}/> Pause</button>
   <button className="action primary" disabled={busy||state!=='paused'} onClick={()=>onAction(campaign.campaign_id,'resume')}><Play size={13}/> Resume</button>
-  <button className="action danger" disabled={busy||['completed','stopped'].includes(state)} onClick={()=>onAction(campaign.campaign_id,'stop')}><Square size={12}/> Stop campaign</button>
+  {state==='stopped'
+   ? <button className="action primary" disabled={busy} onClick={()=>onAction(campaign.campaign_id,'reopen')}><RotateCcw size={13}/> Reopen campaign</button>
+   : <button className="action danger" disabled={busy||state==='completed'} onClick={()=>onAction(campaign.campaign_id,'stop')}><Square size={12}/> Stop campaign</button>}
  </div>
 }
 
-function CampaignSummaryCard({campaign,busy,onAction,onSelect,showExperimentDetails=true,showWorkflow=true}:{campaign:Campaign;busy:boolean;onAction:(id:string,action:string)=>void;onSelect:(id:string)=>void;showExperimentDetails?:boolean;showWorkflow?:boolean}){
+function CampaignSummaryCard(function CampaignSummaryCard({campaign,busy,onAction,onSelect,showExperimentDetails=true,showWorkflow=true}:{campaign:Campaign;busy:boolean;onAction:(id:string,action:string)=>void;onSelect:(id:string)=>void;showExperimentDetails?:boolean;showWorkflow?:boolean}){
  const counts=campaign.counts
  const progress=counts.total?Math.round(counts.completed/counts.total*100):0
  const failed=campaign.current_failure
@@ -244,7 +282,7 @@ export default function App(){
   const retryMatch=action.match(/^retry:(.+)$/)
   const skipMatch=action.match(/^skip:(.+)$/)
   const label=retryMatch?'retry':skipMatch?'skip':action
-  if(label==='stop'&&!window.confirm('Stop this campaign? No new tasks will be issued. Tasks already issued to stations may continue.'))return
+  if(label==='stop'&&!window.confirm('Stop this campaign? Progress and task history will be retained. Already-issued station tasks may continue; you can reopen the campaign later.'))return
   setBusyAction(id+':'+label);setNotice('')
   try{
    if(retryMatch)await api.campaignRetry(id,retryMatch[1])
@@ -253,14 +291,15 @@ export default function App(){
    else if(action==='pause')await api.campaignPause(id)
    else if(action==='resume')await api.campaignResume(id)
    else if(action==='stop')await api.campaignStop(id)
-   setNotice(retryMatch?'Retry requested. A new task attempt will be created.':skipMatch?'Experiment skipped; campaign will continue.':'Campaign '+id+': '+action+' command accepted.')
+   else if(action==='reopen')await api.campaignReopen(id)
+   setNotice(retryMatch?'Retry requested. A new task attempt will be created.':skipMatch?'Experiment skipped; campaign will continue.':action==='stop'?'Campaign stopped. Progress was retained.':action==='reopen'?'Campaign reopened in a paused state. Resume when ready.':'Campaign '+id+': '+action+' command accepted.')
    await load()
    if(selectedCampaign===id)await loadCampaignPage(id,campaignOffset)
   }catch(err){setNotice(err instanceof Error?err.message:'Campaign action failed.')}
   finally{setBusyAction('')}
  }
 
- async function importCampaign(){
+ async function importCampaign( async function importCampaign(){
   const id=campaignIdInput.trim()
   if(!id){setNotice('Select a Campaign Manager campaign folder.');return}
   setBusyAction('campaign-import');setNotice('')
@@ -272,15 +311,43 @@ export default function App(){
   finally{setBusyAction('')}
  }
 
- async function standaloneControl(id:string,action:'start'|'pause'|'resume'|'abort'){
-  if(action==='abort'&&!window.confirm('Abort this experiment workflow permanently? Already-issued station tasks will continue running.'))return
+ async function standaloneControl(id:string,action:'start'|'pause'|'resume'|'stop'|'reopen'|'retry'){
+  if(action==='stop'&&!window.confirm('Stop this experiment? Progress and task history will be retained. An already-issued station task may finish; you can reopen the experiment later.'))return
   setBusyAction(id+':'+action);setNotice('')
-  try{await api[action](id);setNotice('Experiment '+id+': '+action+' accepted.');await load()}
-  catch(err){setNotice(err instanceof Error?err.message:'Experiment action failed.')}
+  try{
+   await api[action](id)
+   setNotice(action==='stop'?'Experiment stopped. Progress was retained.':action==='reopen'?'Experiment reopened in a paused state. Resume when ready.':action==='retry'?'A new task attempt will be issued for the failed step.':'Experiment '+id+': '+action+' accepted.')
+   await load()
+  }catch(err){setNotice(err instanceof Error?err.message:'Experiment action failed.')}
   finally{setBusyAction('')}
  }
 
- async function standaloneImport(){
+ async function resolveStandaloneOutputConflict(id:string,taskId:string,action:'replace'|'stop'){
+  setBusyAction(id+':output-conflict');setNotice('')
+  try{
+   const result=await api.resolveOutput(id,taskId,action)
+   setNotice(action==='replace'
+    ? 'Existing output preserved'+(result.backup_destination?' at '+result.backup_destination:'')+'. The experiment will continue.'
+    : 'Experiment stopped. Existing output and task history were preserved.')
+   await load()
+  }catch(err){setNotice(err instanceof Error?err.message:'Could not resolve output conflict.')}
+  finally{setBusyAction('')}
+ }
+
+ async function resolveCampaignOutputConflict(campaignId:string,experimentId:string,taskId:string,action:'replace'|'stop'){
+  setBusyAction(campaignId+':output-conflict');setNotice('')
+  try{
+   const result=await api.campaignResolveOutput(campaignId,experimentId,taskId,action)
+   setNotice(action==='replace'
+    ? 'Existing output preserved'+(result.backup_destination?' at '+result.backup_destination:'')+'. The campaign will continue.'
+    : 'Experiment stopped and skipped. Remaining campaign experiments will continue.')
+   await load()
+   if(selectedCampaign===campaignId)await loadCampaignPage(campaignId,campaignOffset)
+  }catch(err){setNotice(err instanceof Error?err.message:'Could not resolve output conflict.')}
+  finally{setBusyAction('')}
+ }
+
+ async function standaloneImport( async function standaloneImport(){
   if(!yamlFile)return
   setBusyAction('standalone-import');setNotice('')
   try{await api.importExperiment(await yamlFile.text());setYamlFile(null);setNotice('Standalone experiment imported.');await load()}
@@ -301,7 +368,7 @@ export default function App(){
   finally{setBusyAction('')}
  }
 
- const campaignActionHandler=(id:string,action:'start'|'pause'|'resume'|'stop')=>void runCampaignAction(id,action)
+ const campaignActionHandler=(id:string,action:'start'|'pause'|'resume'|'stop'|'reopen')=>void runCampaignAction(id,action)
  const selectCampaign=(id:string)=>{setSelectedCampaign(id);setCampaignOffset(0);window.scrollTo({top:0,behavior:'smooth'})}
  const selected=campaigns.find(c=>c.campaign_id===selectedCampaign)
  const allCampaignExperiments=campaignPage?.experiments||[]
@@ -368,16 +435,23 @@ export default function App(){
         </div>
         <CampaignControls campaign={selected} busy={busyAction.startsWith(selected.campaign_id)} onAction={campaignActionHandler}/>
         {selected.current_failure&&<div className="failure-panel">
-         <div className="failure-heading"><AlertCircle size={17}/><b>Experiment failed — operator decision required</b></div>
+         <div className="failure-heading"><AlertCircle size={17}/><b>{selected.current_failure.output_conflict?'Output directory conflict — operator decision required':'Experiment failed — operator decision required'}</b></div>
          <b>{selected.current_failure.experiment_name||selected.current_failure.source_experiment_id||selected.current_failure.experiment_id} · {selected.current_failure.task_name}</b>
          <small>{selected.current_failure.task_id} · {selected.current_failure.status}</small>
-         <p>{selected.current_failure.error||'The station reported a failure without an error description.'}</p>
-         <div className="failure-actions">
+         <p>{selected.current_failure.output_conflict?.message||selected.current_failure.error||'The station reported a failure without an error description.'}</p>
+         {!selected.current_failure.output_conflict&&<div className="failure-actions">
           <button className="action primary" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'retry:'+selected.current_failure!.experiment_id)}><RotateCcw size={13}/> Retry experiment</button>
           <button className="action" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'skip:'+selected.current_failure!.experiment_id)}><SkipForward size={13}/> Skip experiment</button>
           <button className="action danger" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'stop')}>Stop campaign</button>
-         </div>
+         </div>}
         </div>}
+        {selected.current_failure?.output_conflict&&<OutputConflictModal
+         experimentName={selected.current_failure.experiment_name||selected.current_failure.source_experiment_id||selected.current_failure.experiment_id}
+         conflict={selected.current_failure.output_conflict}
+         scope="campaign"
+         busy={busyAction===selected.campaign_id+':output-conflict'}
+         onResolve={action=>resolveCampaignOutputConflict(selected.campaign_id,selected.current_failure!.experiment_id,selected.current_failure!.task_id,action)}
+        />}
         {selected.current_experiment_detail&&<div className="current-workflow">
          <h3>Current experiment · {selected.current_experiment_detail.name||selected.current_experiment_detail.source_experiment_id||selected.current_experiment_detail.experiment_id}</h3>
          <WorkflowDiagram tasks={selected.current_experiment_detail.tasks||[]} plannedSteps={selected.current_experiment_detail.planned_steps||[]}/>
@@ -410,7 +484,7 @@ export default function App(){
         {yamlFile&&<small>Selected: {yamlFile.name}</small>}
         <div className="demo-controls"><div><b>Test without laboratory hardware</b><small>Creates a software-only demo station and two-step experiment.</small></div><button className="action" disabled={!!busyAction} onClick={()=>void createDemo()}><Cpu size={14}/> Create demo experiment</button></div>
        </section>
-       <div className="experiment-stack">{experiments.map(e=><ExperimentCard key={e.experiment_id} experiment={e} actionBusy={busyAction} onStandaloneControl={standaloneControl} onDemoTaskAction={demoTaskAction}/>)}
+       <div className="experiment-stack">{experiments.map(e=><ExperimentCard key={e.experiment_id} experiment={e} actionBusy={busyAction} onStandaloneControl={standaloneControl} onDemoTaskAction={demoTaskAction} onResolveOutputConflict={resolveStandaloneOutputConflict}/>)}
         {!experiments.length&&<section className="panel"><Empty>No experiments in this page.</Empty></section>}
        </div>
        <Pagination offset={experimentOffset} limit={PAGE_SIZE} total={experimentTotal} onChange={setExperimentOffset}/>
