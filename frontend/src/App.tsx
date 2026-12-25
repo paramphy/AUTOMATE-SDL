@@ -136,11 +136,11 @@ function CampaignSummaryCard({campaign,busy,onAction,onSelect,showExperimentDeta
   </div>}
   <div className="campaign-progress-meta"><span>{showExperimentDetails?`${counts.completed} of ${counts.total} experiments completed`:'Campaign progress'}</span><b>{progress}%</b></div>
   <div className="campaign-progress"><span style={{width:progress+'%'}}/></div>
-  {showExperimentDetails&&current&&<div className="current-experiment"><small>Current experiment</small><b>{current.source_experiment_id||current.experiment_id}</b><Pill value={niceStatus(current.status)}/></div>}
+  {showExperimentDetails&&current&&<div className="current-experiment"><small>Current experiment</small><b>{current.name||current.source_experiment_id||current.experiment_id}</b><small>{current.source_experiment_id||current.experiment_id}</small><Pill value={niceStatus(current.status)}/></div>}
   {showWorkflow&&campaign.current_experiment_detail&&<div className="campaign-current-workflow">
    {!showExperimentDetails&&current&&<div className="current-experiment">
     <small>Current experiment workflow</small>
-    <b>{current.source_experiment_id||current.experiment_id}</b>
+    <b>{current.name||current.source_experiment_id||current.experiment_id}</b><small>{current.source_experiment_id||current.experiment_id}</small>
     <Pill value={niceStatus(current.status)}/>
    </div>}
    <WorkflowDiagram tasks={campaign.current_experiment_detail.tasks||[]} plannedSteps={campaign.current_experiment_detail.planned_steps||[]}/>
@@ -148,12 +148,12 @@ function CampaignSummaryCard({campaign,busy,onAction,onSelect,showExperimentDeta
   {showExperimentDetails&&(campaign.upcoming_experiments||[]).length>0&&<div className="upcoming-list">
    <b>Up next</b>
    {(campaign.upcoming_experiments||[]).map(item=><div className="upcoming-row" key={item.experiment_id}>
-    <span>{item.source_experiment_id||item.experiment_id}</span><small>#{item.campaign_order}</small>
+    <span>{item.name||item.source_experiment_id||item.experiment_id}</span><small>{item.source_experiment_id||item.experiment_id} · #{item.campaign_order}</small>
    </div>)}
   </div>}
   {showExperimentDetails&&failed&&<div className="failure-panel">
    <div className="failure-heading"><AlertCircle size={17}/><b>Experiment needs attention</b></div>
-   <b>{failed.source_experiment_id||failed.experiment_id} · {failed.task_name}</b>
+   <b>{failed.experiment_name||failed.source_experiment_id||failed.experiment_id} · {failed.task_name}</b>
    <small>{failed.task_id} · {failed.status}</small>
    <p>{failed.error||'The station reported a failure without an error description.'}</p>
    <div className="failure-actions">
@@ -221,7 +221,7 @@ export default function App(){
   try{
    const folders=await api.campaignFolders()
    setCampaignFolders(folders)
-   setCampaignIdInput(current=>current&&folders.some(folder=>folder.campaign_id===current&&!folder.is_imported)?current:(folders.find(folder=>!folder.is_imported)?.campaign_id||''))
+   setCampaignIdInput(current=>current&&folders.some(folder=>folder.folder_name===current&&!folder.is_imported)?current:(folders.find(folder=>!folder.is_imported)?.folder_name||''))
   }catch(err){
    setCampaignFoldersError(err instanceof Error?err.message:'Could not load campaign folders.')
   }finally{
@@ -262,7 +262,7 @@ export default function App(){
 
  async function importCampaign(){
   const id=campaignIdInput.trim()
-  if(!id){setNotice('Enter the Campaign Manager campaign folder ID.');return}
+  if(!id){setNotice('Select a Campaign Manager campaign folder.');return}
   setBusyAction('campaign-import');setNotice('')
   try{
    const campaign=await api.importCampaign(id)
@@ -350,13 +350,13 @@ export default function App(){
         <p>Choose a campaign folder from the configured shared-storage directory. AUTOMATE SDL reads its campaign master, generation manifest, and experiment setup files.</p>
         {campaignFoldersError&&<p className="control-hint">{campaignFoldersError}</p>}
         <div className="import-controls">
-         <label className="control-hint" htmlFor="campaign-folder-select">Campaign folder</label>
+         <label className="control-hint" htmlFor="campaign-folder-select">Campaign folder (descriptive name)</label>
          <select id="campaign-folder-select" className="text-input" value={campaignIdInput} disabled={campaignFoldersLoading||!campaignFolders.some(folder=>!folder.is_imported)} onChange={e=>setCampaignIdInput(e.target.value)}>
           <option value="">{campaignFoldersLoading?'Loading campaign folders…':'Select a campaign folder'}</option>
-          {campaignFolders.map(folder=><option key={folder.campaign_id} value={folder.campaign_id} disabled={folder.is_imported}>{folder.campaign_id}{folder.is_imported?' (already imported)':''}</option>)}
+          {campaignFolders.map(folder=><option key={folder.folder_name} value={folder.folder_name} disabled={folder.is_imported}>{folder.campaign_name} · {folder.folder_name} [{folder.campaign_id}]{folder.is_imported?' (already imported)':''}</option>)}
          </select>
          <button className="action" type="button" title="Refresh campaign folders" disabled={campaignFoldersLoading} onClick={()=>void loadCampaignFolders()}><RefreshCw size={14}/> Refresh folders</button>
-         <button className="action primary" disabled={!campaignFolders.some(folder=>folder.campaign_id===campaignIdInput&&!folder.is_imported)||busyAction==='campaign-import'} onClick={()=>void importCampaign()}><Upload size={14}/>{busyAction==='campaign-import'?'Importing…':'Import campaign'}</button>
+         <button className="action primary" disabled={!campaignFolders.some(folder=>folder.folder_name===campaignIdInput&&!folder.is_imported)||busyAction==='campaign-import'} onClick={()=>void importCampaign()}><Upload size={14}/>{busyAction==='campaign-import'?'Importing…':'Import campaign'}</button>
         </div>
         {!campaignFoldersLoading&&!campaignFoldersError&&!campaignFolders.length&&<small>No eligible campaign folders found under the configured campaigns_root.</small>}
         <small>Only folders containing the required campaign files are listed. Already imported campaigns cannot be imported again.</small>
@@ -369,7 +369,7 @@ export default function App(){
         <CampaignControls campaign={selected} busy={busyAction.startsWith(selected.campaign_id)} onAction={campaignActionHandler}/>
         {selected.current_failure&&<div className="failure-panel">
          <div className="failure-heading"><AlertCircle size={17}/><b>Experiment failed — operator decision required</b></div>
-         <b>{selected.current_failure.source_experiment_id||selected.current_failure.experiment_id} · {selected.current_failure.task_name}</b>
+         <b>{selected.current_failure.experiment_name||selected.current_failure.source_experiment_id||selected.current_failure.experiment_id} · {selected.current_failure.task_name}</b>
          <small>{selected.current_failure.task_id} · {selected.current_failure.status}</small>
          <p>{selected.current_failure.error||'The station reported a failure without an error description.'}</p>
          <div className="failure-actions">
@@ -379,19 +379,19 @@ export default function App(){
          </div>
         </div>}
         {selected.current_experiment_detail&&<div className="current-workflow">
-         <h3>Current experiment · {selected.current_experiment_detail.source_experiment_id||selected.current_experiment_detail.experiment_id}</h3>
+         <h3>Current experiment · {selected.current_experiment_detail.name||selected.current_experiment_detail.source_experiment_id||selected.current_experiment_detail.experiment_id}</h3>
          <WorkflowDiagram tasks={selected.current_experiment_detail.tasks||[]} plannedSteps={selected.current_experiment_detail.planned_steps||[]}/>
          <TaskRows tasks={selected.current_experiment_detail.tasks||[]}/>
         </div>}
         {(selected.upcoming_experiments||[]).length>0&&<div className="upcoming-list selected-upcoming">
          <b>Upcoming experiments</b>
          {(selected.upcoming_experiments||[]).map(item=><div className="upcoming-row" key={item.experiment_id}>
-          <span>{item.source_experiment_id||item.experiment_id}</span><small>Experiment {item.campaign_order} · {niceStatus(item.status)}</small>
+          <span>{item.name||item.source_experiment_id||item.experiment_id}</span><small>{item.source_experiment_id||item.experiment_id} · Experiment {item.campaign_order} · {niceStatus(item.status)}</small>
          </div>)}
         </div>}
         <div className="dashboard-section-heading"><div><h3>Campaign experiments</h3><p>Manifest order · page size 10.</p></div></div>
         <div className="campaign-experiment-list">{allCampaignExperiments.map(item=><div className="campaign-experiment-row" key={item.experiment_id}>
-         <div><b>{item.source_experiment_id||item.experiment_id}</b><small>Experiment {item.campaign_order}</small></div><Pill value={niceStatus(item.status)}/>
+         <div><b>{item.name||item.source_experiment_id||item.experiment_id}</b><small>{item.source_experiment_id||item.experiment_id} · Experiment {item.campaign_order}</small></div><Pill value={niceStatus(item.status)}/>
         </div>)}</div>
         {campaignPage&&<Pagination offset={campaignPage.offset} limit={campaignPage.limit} total={campaignPage.total} onChange={setCampaignOffset}/>}
        </section>}
