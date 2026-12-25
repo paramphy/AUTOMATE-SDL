@@ -301,6 +301,7 @@ def test_campaign_controls_apply_to_every_unfinished_experiment():
         pause_campaign,
         resume_campaign,
         stop_campaign,
+        reopen_campaign,
     )
 
     engine, db = _reservation_test_session()
@@ -336,7 +337,13 @@ def test_campaign_controls_apply_to_every_unfinished_experiment():
         assert [exp.status for exp in experiments] == ["running", "running", "running"]
 
         stop_campaign(campaign.campaign_id, db)
-        assert [exp.status for exp in experiments] == ["aborted", "aborted", "aborted"]
+        assert [exp.status for exp in experiments] == ["stopped", "stopped", "stopped"]
+        reopen_campaign(campaign.campaign_id, db)
+        assert campaign.status == "paused"
+        assert [exp.status for exp in experiments] == ["paused", "paused", "paused"]
+        resume_campaign(campaign.campaign_id, db)
+        assert campaign.status == "running"
+        assert [exp.status for exp in experiments] == ["running", "running", "running"]
     finally:
         db.close()
         engine.dispose()
@@ -698,6 +705,240 @@ def test_campaign_import_can_resolve_descriptive_folder_using_stable_campaign_id
         campaign = db.query(Campaign).one()
         assert campaign.campaign_id == campaign_id
         assert campaign.name == campaign_name
+    finally:
+        db.close()
+        engine.dispose()
+
+def test_campaign_stop_and_reopen_preserve_completed_work_and_active_task_progress():
+    from app.models import Campaign, Experiment, Task, Machine
+    from app.api.v1.endpoints.campaigns import stop_campaign, reopen_campaign, resume_campaign
+
+    engine, db = _reservation_test_session()
+    try:
+        campaign = Campaign(
+            campaign_id="CAMPAIGN_RECOVERY",
+            name="Recovery campaign",
+            status="running",
+            current_experiment_id="EXP_RECOVERY_002",
+        )
+        db.add(campaign)
+        db.flush()
+        exp1 = Experiment(
+            experiment_id="EXP_RECOVERY_001",
+            name="Completed experiment",
+            campaign_id=campaign.id,
+            campaign_order=1,
+            status="completed",
+            current_step_index=3,
+            source_yaml="",
+        )
+        exp2 = Experiment(
+            experiment_id="EXP_RECOVERY_002",
+            name="In-flight experiment",
+            campaign_id=campaign.id,
+            campaign_order=2,
+            status="running",
+            current_step_index=2,
+            source_yaml="",
+        )
+        exp3 = Experiment(
+            experiment_id="EXP_RECOVERY_003",
+            name="Not-started experiment",
+            campaign_id=campaign.id,
+            campaign_order=3,
+            status="running",
+            current_step_index=0,
+            source_yaml="",
+        )
+        machine = _add_reservation_test_machine(db, "RECOVERY-PC")
+        db.add_all([exp1, exp2, exp3])
+        db.flush()
+        active_task = Task(
+            task_id="task-recovery-active",
+            name="Active characterization",
+            status="running",
+            machine_id=machine.id,
+            instrument_id="RAMAN",
+            experiment_id=exp2.id,
+            destination="data/EXP_RECOVERY_002/EXP_RECOVERY_002_raman",
+        )
+        db.add(active_task)
+        db.commit()
+
+        stop_campaign(campaign.campaign_id, db)
+        assert campaign.status == "stopped"
+        assert [exp1.status, exp2.status, exp3.status] == ["completed", "stopped", "stopped"]
+        assert [exp1.current_step_index, exp2.current_step_index, exp3.current_step_index] == [3, 2, 0]
+        assert active_task.status == "running"
+
+        reopen_campaign(campaign.campaign_id, db)
+        assert campaign.status == "paused"
+        assert [exp1.status, exp2.status, exp3.status] == ["completed", "paused", "paused"]
+        assert [exp1.current_step_index, exp2.current_step_index, exp3.current_step_index] == [3, 2, 0]
+        assert active_task.status == "running"
+
+        resume_campaign(campaign.campaign_id, db)
+        assert campaign.status == "running"
+        assert [exp1.status, exp2.status, exp3.status] == ["completed", "running", "running"]
+        assert [exp1.current_step_index, exp2.current_step_index, exp3.current_step_index] == [3, 2, 0]
+        assert db.query(Task).filter_by(task_id="task-recovery-active").count() == 1
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_standalone_pause_remains_and_stopped_experiment_can_be_reopened():
+    from app.models import Experiment
+    from app.api.v1.endpoints.experiments import start, pause, resume, stop, reopen
+
+    engine, db = _reservation_test_session()
+    try:
+        experiment = Experiment(
+            experiment_id="EXP_STANDALONE_RECOVERY",
+            name="Standalone recovery experiment",
+            status="ready",
+            current_step_index=1,
+            source_yaml="",
+        )
+        db.add(experiment)
+        db.commit()
+
+        start(experiment.experiment_id, db)
+        pause(experiment.experiment_id, db)
+        assert experiment.status == "paused"
+        resume(experiment.experiment_id, db)
+        assert experiment.status == "running"
+
+        stop(experiment.experiment_id, db)
+        assert experiment.status == "stopped"
+        assert experiment.current_step_index == 1
+
+        reopen(experiment.experiment_id, db)
+        assert experiment.status == "paused"
+        assert experiment.current_step_index == 1
+        resume(experiment.experiment_id, db)
+        assert experiment.status == "running"
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def _output_conflict_experiment(db, monkeypatch, tmp_path, experiment_id="EXP_OUTPUT_CONFLICT"):
+    from app import services_orchestration as orchestration
+    from app.models import Experiment
+
+    monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(
+        orchestration,
+        "load_config",
+        lambda: {
+            "routes": {"sputtering": "DEPOSITION-PC"},
+            "operations": {"sputtering": "sputtering"},
+            "stations": {"DEPOSITION-PC": {"instruments": ["SPUTTERING"]}},
+            "settings": {"demo_mode_enabled": False},
+        },
+    )
+    machine = _add_reservation_test_machine(db, "DEPOSITION-PC")
+    source_yaml = f"""\
+experiment_id: {experiment_id}
+description: Output conflict test
+materials: {{}}
+synthesis:
+  deposition:
+    enabled: true
+    method: sputtering
+  post_processing:
+    enabled: false
+characterization: []
+"""
+    experiment = Experiment(
+        experiment_id=experiment_id,
+        name=experiment_id,
+        status="running",
+        source_yaml=source_yaml,
+        current_step_index=0,
+    )
+    db.add(experiment)
+    db.flush()
+    output = tmp_path / "data" / experiment_id / f"{experiment_id}_deposition"
+    output.mkdir(parents=True)
+    (output / "previous_measurement.txt").write_text("keep this previous result", encoding="utf-8")
+    return experiment, output
+
+
+def test_existing_output_blocks_instruction_until_operator_replaces_it(monkeypatch, tmp_path):
+    from app import services_orchestration as orchestration
+    from app.models import Task
+
+    engine, db = _reservation_test_session()
+    try:
+        experiment, output = _output_conflict_experiment(db, monkeypatch, tmp_path)
+        published = []
+        monkeypatch.setattr(
+            orchestration,
+            "_atomic_json",
+            lambda path, payload: published.append((path, payload)),
+        )
+
+        orchestration._create_next_task(db, experiment)
+        task = db.query(Task).one()
+
+        assert task.status == "waiting_for_operator"
+        assert task.error.startswith(orchestration.OUTPUT_CONFLICT_PREFIX)
+        assert experiment.status == "needs_attention"
+        assert experiment.current_step_index == 1
+        assert published == []
+        assert not orchestration._instrument_is_available(db, "SPUTTERING", task.machine_id)
+
+        orchestration.resolve_output_conflict(db, experiment, "replace")
+
+        backup = output.with_name(f"{output.name}.replaced-{task.task_id}")
+        assert backup.is_dir()
+        assert (backup / "previous_measurement.txt").read_text(encoding="utf-8") == "keep this previous result"
+        assert not output.exists()
+        assert task.status == "pending"
+        assert task.error is None
+        assert experiment.status == "running"
+        assert len(published) == 1
+        instruction_path, instruction = published[0]
+        assert instruction_path.name == f"{task.task_id}.json"
+        assert instruction_path.parent.name == "DEPOSITION-PC"
+        assert instruction["destination"] == task.destination
+        assert instruction["task_id"] == task.task_id
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_existing_output_stop_leaves_files_and_does_not_issue_instruction(monkeypatch, tmp_path):
+    from app import services_orchestration as orchestration
+    from app.models import Task
+
+    engine, db = _reservation_test_session()
+    try:
+        experiment, output = _output_conflict_experiment(
+            db, monkeypatch, tmp_path, experiment_id="EXP_OUTPUT_STOP"
+        )
+        published = []
+        monkeypatch.setattr(
+            orchestration,
+            "_atomic_json",
+            lambda path, payload: published.append((path, payload)),
+        )
+
+        orchestration._create_next_task(db, experiment)
+        task = db.query(Task).one()
+        previous_file = output / "previous_measurement.txt"
+
+        orchestration.resolve_output_conflict(db, experiment, "stop")
+
+        assert task.status == "cancelled"
+        assert orchestration.has_output_conflict_marker(task)
+        assert experiment.status == "stopped"
+        assert experiment.retry_step_index == 0
+        assert previous_file.read_text(encoding="utf-8") == "keep this previous result"
+        assert published == []
+        assert orchestration._instrument_is_available(db, "SPUTTERING", task.machine_id)
     finally:
         db.close()
         engine.dispose()
