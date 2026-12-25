@@ -301,6 +301,7 @@ def test_campaign_controls_apply_to_every_unfinished_experiment():
         pause_campaign,
         resume_campaign,
         stop_campaign,
+        reopen_campaign,
     )
 
     engine, db = _reservation_test_session()
@@ -353,7 +354,7 @@ def test_campaign_controls_apply_to_every_unfinished_experiment():
         engine.dispose()
 
 
-def test_campaign_scheduler_pipelines_experiments_across_instruments(monkeypatch):
+def test_campaign_scheduler_pipelines_experiments_across_instruments(monkeypatch, tmp_path):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
     from app.database.session import Base
@@ -379,6 +380,9 @@ def test_campaign_scheduler_pipelines_experiments_across_instruments(monkeypatch
         },
         "settings": {"demo_mode_enabled": False},
     }
+    shared_root = tmp_path / "orchestration"
+    shared_root.mkdir()
+    monkeypatch.setattr(orchestration, "SHARED_ROOT", shared_root)
     monkeypatch.setattr(orchestration, "load_config", lambda: config)
     monkeypatch.setattr(orchestration, "_refresh_demo_heartbeats", lambda: None)
     monkeypatch.setattr(orchestration, "_apply_heartbeat", lambda session: None)
@@ -575,6 +579,9 @@ def test_import_descriptive_campaign_and_experiment_paths_without_changing_runti
     monkeypatch.setattr(
         orchestration, "load_config", lambda: _campaign_import_test_config()
     )
+    shared_root = tmp_path / "orchestration"
+    shared_root.mkdir()
+    monkeypatch.setattr(orchestration, "SHARED_ROOT", shared_root)
 
     published = []
     monkeypatch.setattr(
