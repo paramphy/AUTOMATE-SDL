@@ -371,7 +371,7 @@ export default function App(){
   finally{setBusyAction('')}
  }
 
- const campaignActionHandler=(id:string,action:'start'|'pause'|'resume'|'stop')=>void runCampaignAction(id,action)
+ const campaignActionHandler=(id:string,action:'start'|'pause'|'resume'|'stop'|'reopen')=>void runCampaignAction(id,action)
  const selectCampaign=(id:string)=>{setSelectedCampaign(id);setCampaignOffset(0);window.scrollTo({top:0,behavior:'smooth'})}
  const selected=campaigns.find(c=>c.campaign_id===selectedCampaign)
  const allCampaignExperiments=campaignPage?.experiments||[]
@@ -455,12 +455,11 @@ export default function App(){
          <b>{selected.current_failure.experiment_name||selected.current_failure.source_experiment_id||selected.current_failure.experiment_id} · {selected.current_failure.task_name}</b>
          <small>{selected.current_failure.task_id} · {selected.current_failure.status}</small>
          <p>{selected.current_failure.error||'The station reported a failure without an error description.'}</p>
-         <div className="failure-actions">
-          {selected.current_failure.kind!=='output_conflict'&&<>
-           <button className="action primary" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'retry:'+selected.current_failure!.experiment_id)}><RotateCcw size={13}/> Retry experiment</button>
-           <button className="action" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'skip:'+selected.current_failure!.experiment_id)}><SkipForward size={13}/> Skip experiment</button>
-          </>}
+         {selected.current_failure.kind!=='output_conflict'&&<div className="failure-actions">
+          <button className="action primary" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'retry:'+selected.current_failure!.experiment_id)}><RotateCcw size={13}/> Retry experiment</button>
+          <button className="action" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'skip:'+selected.current_failure!.experiment_id)}><SkipForward size={13}/> Skip experiment</button>
           <button className="action danger" disabled={!!busyAction} onClick={()=>void runCampaignAction(selected.campaign_id,'stop')}>Stop campaign</button>
+         </div>}
          </div>
         </div>}
         {selected.current_experiment_detail&&<div className="current-workflow">
