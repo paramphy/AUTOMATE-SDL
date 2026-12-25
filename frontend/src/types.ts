@@ -5,7 +5,7 @@ export type PlannedStep = {step_id:string;name:string;operation:string;machine_i
 export type Experiment = {id:number;experiment_id:string;source_experiment_id?:string|null;campaign_id?:string|null;campaign_order?:number|null;name:string;status:string;control_command:string;current_step_index:number;created_at?:string|null;planned_steps?:PlannedStep[];tasks:Task[]}
 export type PaginatedExperiments = {total:number;offset:number;limit:number;experiments:Experiment[]}
 export type CampaignExperiment = {experiment_id:string;source_experiment_id?:string|null;name:string;status:string;campaign_order:number}
-export type CampaignFailure = {experiment_id:string;source_experiment_id?:string|null;task_id:string;step_id?:string|null;task_name:string;error?:string|null;status:string}
+export type CampaignFailure = {experiment_id:string;source_experiment_id?:string|null;experiment_name?:string|null;task_id:string;step_id?:string|null;task_name:string;error?:string|null;status:string}
 export type Campaign = {
   id:number;campaign_id:string;name:string;description?:string|null;status:string;
   current_experiment_id?:string|null;current_experiment?:CampaignExperiment|null;current_experiment_detail?:Experiment|null;
@@ -14,5 +14,5 @@ export type Campaign = {
   upcoming_experiments?:CampaignExperiment[];current_failure?:CampaignFailure|null;
 }
 export type CampaignExperimentsPage = {total:number;offset:number;limit:number;experiments:CampaignExperiment[]}
-export type CampaignFolder = {campaign_id:string;is_imported:boolean}
+export type CampaignFolder = {folder_name:string;campaign_id:string;campaign_name:string;is_imported:boolean}
 export type Health = {status:string;timestamp?:string}
