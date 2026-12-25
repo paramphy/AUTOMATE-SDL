@@ -137,17 +137,20 @@ def _event(db, task, event_type, message=None):
 OUTPUT_CONFLICT_PREFIX = "OUTPUT_CONFLICT:"
 
 
-def is_output_conflict_task(task: Task | None) -> bool:
+def has_output_conflict_marker(task: Task | None) -> bool:
     return bool(
         task
-        and task.status == "waiting_for_operator"
         and isinstance(task.error, str)
         and task.error.startswith(OUTPUT_CONFLICT_PREFIX)
     )
 
 
+def is_output_conflict_task(task: Task | None) -> bool:
+    return bool(task and task.status == "waiting_for_operator" and has_output_conflict_marker(task))
+
+
 def output_conflict_message(task: Task | None) -> str | None:
-    if not is_output_conflict_task(task):
+    if not has_output_conflict_marker(task):
         return None
     return str(task.error)[len(OUTPUT_CONFLICT_PREFIX):].strip()
 
