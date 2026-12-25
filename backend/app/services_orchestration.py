@@ -605,7 +605,7 @@ def _select_campaign_current(campaign: Campaign, ordered: list[Experiment]):
     current = next((exp for exp in ordered if exp.status == 'needs_attention'), None)
     if current is None:
         current = next(
-            (exp for exp in ordered if exp.status not in ('completed', 'skipped', 'aborted')),
+            (exp for exp in ordered if exp.status not in ('completed', 'skipped', 'stopped', 'aborted')),
             None,
         )
     campaign.current_experiment_id = current.experiment_id if current else None
@@ -677,7 +677,7 @@ def orchestration_tick():
                 if exp.status == 'running':
                     _create_next_task(db, exp)
 
-            if all(exp.status in ('completed', 'skipped') for exp in ordered):
+            if all(exp.status in ('completed', 'skipped', 'stopped', 'aborted') for exp in ordered):
                 campaign.status = 'completed'
                 campaign.current_experiment_id = None
             else:
