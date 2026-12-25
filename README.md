@@ -205,6 +205,18 @@ Open **Experiments** in the frontend and use **Create demo machine & experiment*
 
 The simulator's confirm/complete buttons are only shown for `DEMO-PC` tasks. Real station tasks do not show these controls. Demo machine and instrument heartbeats are written separately under `heartbeat/machines/DEMO-PC.json` and `heartbeat/instruments/DEMO-INSTRUMENT.json`.
 
+### Parallel campaign and instrument hand-off test
+
+On the **Campaigns** page, use **Create parallel demo campaign**. It creates three campaign-managed experiments on one software-only `DEMO-PC`, sharing two virtual instruments: `DEMO-INSTRUMENT-A` and `DEMO-INSTRUMENT-B`. No real station agent or laboratory instrument is contacted.
+
+1. Press **Start campaign**. The scheduler should issue two tasks in the same scheduling cycle: experiment 1 on instrument A and experiment 2 on instrument B. Experiment 3 also requests A, so it must remain queued with no task issued.
+2. Open **Experiments**. For the first two tasks, press **Confirm sample loaded**. Both should become `RUNNING` while holding separate instrument reservations.
+3. Press **Simulate completion** for either running task. On the next orchestration tick, that experiment should complete and the waiting third experiment should receive a task on the released instrument. The other original task should remain active.
+4. Confirm the new task. There should again be two concurrently running tasks, one on each virtual instrument. Complete the remaining tasks to finish the campaign.
+
+This is an end-to-end check of campaign scheduling, cross-experiment parallelism, per-instrument reservations, task status-file synchronization, completion, and reservation release. The simulator writes station-style task status files under `status/DEMO-PC/` and result JSON beneath each experiment's configured output destination. The existing single-experiment simulator remains available separately.
+
+
 ## Frontend refresh behaviour
 
 Background polling updates data without replacing the page with a loading screen after the first successful load. This prevents the previous refresh cycle from remounting the page and jumping the scroll position to the top. Internal navigation links use React Router links rather than forcing a full browser reload.
