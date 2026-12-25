@@ -453,3 +453,248 @@ characterization:
     finally:
         db.close()
         engine.dispose()
+
+
+def _write_campaign_import_fixture(
+    root,
+    *,
+    folder_name,
+    campaign_id,
+    campaign_name,
+    experiment_id="EXP_0001",
+    experiment_name="Cu-Zn-S_SULF_t30m_P5mT_001",
+    descriptive_layout=True,
+):
+    import yaml
+
+    from pathlib import Path
+
+    folder = Path(root) / folder_name
+    experiments_root = folder / "experiments"
+    experiment_directory = experiment_name if descriptive_layout else experiment_id
+    experiment_folder = experiments_root / experiment_directory
+    experiment_folder.mkdir(parents=True)
+
+    master = {
+        "campaign": {
+            "id": campaign_id,
+            "name": campaign_name,
+            "objective": "Campaign import test",
+        }
+    }
+    (folder / "campaign_master.yaml").write_text(
+        yaml.safe_dump(master, sort_keys=False), encoding="utf-8"
+    )
+
+    setup = {
+        "schema_version": "2.0",
+        "campaign_id": campaign_id,
+        "campaign_name": campaign_name,
+        "experiment_id": experiment_id,
+        "experiment_name": experiment_name if descriptive_layout else None,
+        "materials": {"elements": ["Cu", "Zn", "S"]},
+        "synthesis": {
+            "deposition": {"enabled": True, "method": "sputtering"},
+            "post_processing": {"enabled": False},
+        },
+        "characterization": [],
+    }
+    if setup["experiment_name"] is None:
+        setup.pop("experiment_name")
+    (experiment_folder / "experiment_setup.yaml").write_text(
+        yaml.safe_dump(setup, sort_keys=False), encoding="utf-8"
+    )
+
+    if descriptive_layout:
+        manifest = {
+            "campaign_id": campaign_id,
+            "campaign_name": campaign_name,
+            "experiments": [
+                {
+                    "experiment_id": experiment_id,
+                    "experiment_name": experiment_name,
+                    "directory": experiment_directory,
+                    "setup_file": "experiment_setup.yaml",
+                }
+            ],
+        }
+    else:
+        manifest = {
+            "campaign_id": campaign_id,
+            "experiment_ids": [experiment_id],
+        }
+    (experiments_root / "generation_manifest.yaml").write_text(
+        yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8"
+    )
+    return folder
+
+
+def _campaign_import_test_config():
+    return {
+        "routes": {"sputtering": "DEPOSITION-PC"},
+        "operations": {"sputtering": "sputtering"},
+        "stations": {"DEPOSITION-PC": {"instruments": ["SPUTTERING"]}},
+        "settings": {"demo_mode_enabled": False},
+    }
+
+
+def test_import_descriptive_campaign_and_experiment_paths_without_changing_runtime_ids(
+    tmp_path, monkeypatch
+):
+    from app import services_orchestration as orchestration
+    from app.api.v1.endpoints import campaigns as campaign_api
+    from app.api.v1.endpoints.campaigns import CampaignImport
+    from app.models import Experiment, Task
+
+    engine, db = _reservation_test_session()
+    campaign_id = "CMP_a1b2c3d4"
+    campaign_name = "Cu-Zn-S_SULF_20261225T084500Z"
+    experiment_name = "Cu-Zn-S_SULF_t30m_P5mT_001"
+    folder = _write_campaign_import_fixture(
+        tmp_path,
+        folder_name=campaign_name,
+        campaign_id=campaign_id,
+        campaign_name=campaign_name,
+        experiment_name=experiment_name,
+        descriptive_layout=True,
+    )
+    monkeypatch.setattr(campaign_api, "_campaign_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        orchestration, "load_config", lambda: _campaign_import_test_config()
+    )
+
+    published = []
+    monkeypatch.setattr(
+        orchestration,
+        "_atomic_json",
+        lambda path, payload: published.append((path, payload)),
+    )
+
+    try:
+        imported = campaign_api.import_campaign(
+            CampaignImport(campaign_folder=folder.name), db
+        )
+        experiment = db.query(Experiment).one()
+
+        assert imported["campaign_id"] == campaign_id
+        assert imported["name"] == campaign_name
+        assert experiment.source_experiment_id == "EXP_0001"
+        assert experiment.name == experiment_name
+        assert Path(experiment.source_path) == (
+            folder / "experiments" / experiment_name / "experiment_setup.yaml"
+        )
+        assert experiment.data_path.endswith(f"/data/{experiment.experiment_id}")
+        assert experiment.experiment_id.startswith("EXP_0001__")
+
+        # The station task name, instruction filename and output destination
+        # convention remain based on the existing stable runtime identifiers.
+        experiment.status = "running"
+        orchestration._create_next_task(db, experiment)
+        task = db.query(Task).one()
+        assert task.name == "Deposition (sputtering)"
+        assert task.destination == (
+            f"data/{experiment.experiment_id}/"
+            f"{experiment.experiment_id}_deposition"
+        )
+        assert len(published) == 1
+        instruction_path, instruction = published[0]
+        assert instruction_path.name == f"{task.task_id}.json"
+        assert instruction_path.parent.name == "DEPOSITION-PC"
+        assert instruction["experiment_id"] == experiment.experiment_id
+        assert instruction["source_experiment_id"] == "EXP_0001"
+        assert instruction["campaign_id"] == campaign_id
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_campaign_folder_discovery_exposes_folder_name_and_stable_campaign_id(
+    tmp_path, monkeypatch
+):
+    from app.api.v1.endpoints import campaigns as campaign_api
+
+    engine, db = _reservation_test_session()
+    campaign_id = "CMP_a1b2c3d4"
+    campaign_name = "Cu-Zn-S_SULF_20261225T084500Z"
+    _write_campaign_import_fixture(
+        tmp_path,
+        folder_name=campaign_name,
+        campaign_id=campaign_id,
+        campaign_name=campaign_name,
+        descriptive_layout=True,
+    )
+    monkeypatch.setattr(campaign_api, "_campaign_root", lambda: tmp_path)
+
+    try:
+        folders = campaign_api.list_campaign_folders(db)
+        assert folders == [
+            {
+                "folder_name": campaign_name,
+                "campaign_id": campaign_id,
+                "campaign_name": campaign_name,
+                "is_imported": False,
+            }
+        ]
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_legacy_id_named_campaign_layout_remains_importable(tmp_path, monkeypatch):
+    from app.api.v1.endpoints import campaigns as campaign_api
+    from app.api.v1.endpoints.campaigns import CampaignImport
+    from app.models import Experiment
+
+    engine, db = _reservation_test_session()
+    campaign_id = "LEGACY_CAMPAIGN"
+    folder = _write_campaign_import_fixture(
+        tmp_path,
+        folder_name=campaign_id,
+        campaign_id=campaign_id,
+        campaign_name="Legacy Cu-Zn sulfurization",
+        experiment_name="Legacy Cu-Zn sulfurization",
+        descriptive_layout=False,
+    )
+    monkeypatch.setattr(campaign_api, "_campaign_root", lambda: tmp_path)
+
+    try:
+        campaign_api.import_campaign(CampaignImport(campaign_id=folder.name), db)
+        experiment = db.query(Experiment).one()
+        assert experiment.source_experiment_id == "EXP_0001"
+        assert experiment.name == "EXP_0001"
+        assert Path(experiment.source_path) == (
+            folder / "experiments" / "EXP_0001" / "experiment_setup.yaml"
+        )
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_campaign_import_can_resolve_descriptive_folder_using_stable_campaign_id(
+    tmp_path, monkeypatch
+):
+    from app.api.v1.endpoints import campaigns as campaign_api
+    from app.api.v1.endpoints.campaigns import CampaignImport
+    from app.models import Campaign
+
+    engine, db = _reservation_test_session()
+    campaign_id = "CMP_a1b2c3d4"
+    campaign_name = "Cu-Zn-S_SULF_20261225T084500Z"
+    _write_campaign_import_fixture(
+        tmp_path,
+        folder_name=campaign_name,
+        campaign_id=campaign_id,
+        campaign_name=campaign_name,
+        descriptive_layout=True,
+    )
+    monkeypatch.setattr(campaign_api, "_campaign_root", lambda: tmp_path)
+
+    try:
+        campaign_api.import_campaign(CampaignImport(campaign_id=campaign_id), db)
+        campaign = db.query(Campaign).one()
+        assert campaign.campaign_id == campaign_id
+        assert campaign.name == campaign_name
+    finally:
+        db.close()
+        engine.dispose()
+
