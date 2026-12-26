@@ -58,7 +58,6 @@ async def record_authenticated_actions(request: Request, call_next):
     if (
         request.url.path.startswith("/api/v1/")
         and request.method in {"POST", "PUT", "PATCH", "DELETE"}
-        and request.url.path != "/api/v1/auth/login"
         and getattr(request.state, "auth_user_id", None) is not None
     ):
         db = SessionLocal()
@@ -127,6 +126,6 @@ app.include_router(
 )
 
 
-@app.get("/")
+@app.get("/", dependencies=[Depends(get_current_user)])
 def root():
     return {"name": "AUTOMATE SDL API", "version": "0.5.0", "docs": "/docs"}
