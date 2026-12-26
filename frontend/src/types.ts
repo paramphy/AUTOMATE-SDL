@@ -16,3 +16,59 @@ export type Campaign = {
 export type CampaignExperimentsPage = {total:number;offset:number;limit:number;experiments:CampaignExperiment[]}
 export type CampaignFolder = {folder_name:string;campaign_id:string;campaign_name:string;is_imported:boolean;imported_runs:number}
 export type Health = {status:string;timestamp?:string}
+
+export type DataCampaign = {
+  id: number
+  campaign_id: string
+  source_campaign_id: string
+  run_number: number
+  name: string
+  status: string
+  created_at?: string | null
+  experiment_count: number
+  completed_count: number
+}
+export type DataExperiment = {
+  id: number
+  experiment_id: string
+  source_experiment_id?: string | null
+  name: string
+  status: string
+  created_at?: string | null
+  data_path?: string | null
+  sample_id?: string | null
+  sample_name?: string | null
+  elements: string[]
+  stoichiometry: Record<string, number | string | null>
+  campaign_id?: string | null
+  source_campaign_id?: string | null
+  campaign_name?: string | null
+  run_number?: number | null
+  campaign_order?: number | null
+}
+export type DataOverview = {
+  summary: {
+    campaigns: number
+    experiments: number
+    completed: number
+    running: number
+    needs_attention: number
+  }
+  campaigns: DataCampaign[]
+  experiments: {
+    total: number
+    offset: number
+    limit: number
+    items: DataExperiment[]
+  }
+}
+export type NomadHealth = {
+  status: string
+  configured: boolean
+  api_url: string | null
+  check_url: string | null
+  message: string
+  http_status: number | null
+  latency_ms: number | null
+  checked_at: string
+}
