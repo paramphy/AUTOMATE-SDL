@@ -224,12 +224,9 @@ def retry(experiment_id: str, db: Session = Depends(get_db)):
         or has_output_conflict_marker(latest)
     ):
         raise HTTPException(409, "No failed task or scheduler error is available to retry.")
-    if scheduler_retry:
-        # Preserve an existing retry_step_index from a previous failed-task
-        # retry. For a first scheduling attempt, None already selects
-        # current_step_index in the scheduler.
-        pass
-    else:
+    # Scheduler-error retries preserve retry_step_index. For a first attempt it
+    # is already None, so the scheduler naturally uses current_step_index.
+    if not scheduler_retry:
         if latest.status == "blocked":
             latest.status = "cancelled"
         db.add(TaskEvent(
