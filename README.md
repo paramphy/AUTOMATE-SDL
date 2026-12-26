@@ -450,7 +450,7 @@ For a real laboratory installation, set `demo_mode_enabled: false`. Demo records
 The **Data** page has two read-only views:
 
 - **Local database:** campaign runs and experiment records read from the existing SQLite database, including selected sample/material metadata parsed from each stored experiment YAML. Records can be searched and paginated. No database mutation actions are exposed.
-- **NOMAD:** a connectivity check against the configured NOMAD Entries API. It sends a single `GET /entries?owner=all&page_size=1` request and does not upload, edit, or delete NOMAD data. A successful check indicates read API availability; it does not test upload permissions.
+- **NOMAD:** a connectivity check against the configured NOMAD Entries API. It sends a single `POST /entries/query` request for at most one public Entry ID and does not upload, edit, or delete NOMAD data. A successful check indicates read API availability; it does not test upload permissions.
 
 Configure the deployment-specific NOMAD API base URL in `backend/config/orchestration_config.yaml`:
 
