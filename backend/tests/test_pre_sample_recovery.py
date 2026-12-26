@@ -397,8 +397,9 @@ characterization:
     enabled: true
 """
 
+    _, steps = orchestration.parse_experiment_yaml(source)
     with pytest.raises(ValueError, match="No configured instrument matches workflow technique"):
-        orchestration.parse_experiment_yaml(source)
+        orchestration.validate_step_instruments(steps)
 
 
 @pytest.mark.parametrize("retry_path", ["campaign", "standalone"])
