@@ -17,16 +17,32 @@ generated_at: '2026-12-25T16:23:16+00:00'
 materials:
   elements: [Cu]
   stoichiometry: {Cu: 0.85}
+  areal_density: 725.5
 synthesis:
   deposition:
     enabled: true
     method: Sputtering
+    substrate: Fused silica
+    sample_geometry: Circular
+    setpoints:
+      thickness_AD: 784.6
+      composition:
+        Cu: 0.85
+      pressure_mTorr: 1.98
+      rate_%: 614.4
+      combi: true
   post_processing:
     enabled: false
+    methods: []
+    recipe_reference: null
 characterization:
   - technique: hyperspectral
     enabled: true
     mode: reflection_and_transmission
+    processing: default
+campaign_definition: ../../campaign_master.yaml
+experiment_name: Cu-S_SULF_P1p982mT_009
+operator_instructions: Prepare sample before characterization.
 """
 
 
@@ -115,9 +131,22 @@ def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp
         saved = yaml.safe_load(path.read_text(encoding="utf-8"))
         progress = saved["progress"]
 
-        assert path.name == "progress.yaml"
+        assert path.name == "experiment_progress.yaml"
+        # Every original setup field, including nested process setpoints and
+        # campaign-definition references, remains at the document root.
+        assert {key: value for key, value in saved.items() if key != "progress"} == yaml.safe_load(SOURCE_YAML)
         assert saved["campaign_id"] == "CMP_TEST"
         assert saved["experiment_id"] == "EXP_0009"
+        assert saved["campaign_definition"] == "../../campaign_master.yaml"
+        assert saved["synthesis"]["deposition"]["setpoints"]["pressure_mTorr"] == 1.98
+        assert saved["characterization"][0]["processing"] == "default"
+
+        assert progress["started"] is True
+        assert progress["started_at"]
+        assert progress["stopped"] is False
+        assert progress["stopped_at"] is None
+        assert progress["done"] is False
+        assert progress["done_at"] is None
         assert progress["experiment"]["runtime_experiment_id"] == experiment.experiment_id
         assert progress["campaign"]["source_campaign_id"] == "CMP_TEST"
         assert progress["campaign"]["execution_campaign_id"] == campaign.campaign_id
@@ -125,6 +154,12 @@ def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp
             "completed",
             "in_progress",
         ]
+        assert progress["steps"][0]["started"] is True
+        assert progress["steps"][0]["done"] is True
+        assert progress["steps"][0]["stopped"] is False
+        assert progress["steps"][1]["started"] is True
+        assert progress["steps"][1]["done"] is False
+        assert progress["steps"][1]["stopped"] is False
         assert progress["summary"]["completed_steps"] == 1
         assert progress["summary"]["progress_percent"] == 50.0
         assert progress["current_step"]["step_id"] == "HYPERSPECTRAL"
@@ -155,11 +190,22 @@ def test_stopped_progress_keeps_already_issued_station_task_visible(monkeypatch,
         progress = saved["progress"]
 
         assert progress["status"] == "stopped"
+        assert progress["started"] is True
+        assert progress["started_at"]
         assert progress["stopped"] is True
         assert progress["stopped_at"]
+        assert progress["done"] is False
+        assert progress["done_at"] is None
         assert progress["summary"]["station_tasks_may_continue_after_stop"] is True
         assert progress["steps"][0]["status"] == "in_progress"
+        assert progress["steps"][0]["started"] is True
+        assert progress["steps"][0]["stopped"] is True
+        assert progress["steps"][0]["done"] is False
+        assert progress["steps"][0]["station_task_may_continue_after_stop"] is True
         assert progress["steps"][1]["status"] == "not_started"
+        assert progress["steps"][1]["started"] is False
+        assert progress["steps"][1]["stopped"] is True
+        assert progress["steps"][1]["done"] is False
         assert progress["current_step"]["step_id"] == "DEPOSITION"
     finally:
         db.close()
