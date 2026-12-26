@@ -6,11 +6,8 @@ STATIONS = [
     ("DEPOSITION-PC", "Deposition PC", [("Sputtering system", "Thin-film deposition", "SPUTTERING")]),
     ("SULFURIZATION-PC", "Sulfurization PC", [("Sulfurization system", "Post-processing", "SULFURIZATION"), ("ThorCam", "Scientific camera", "THORCAM")]),
     ("HYPERSPECTRAL-PC", "Hyperspectral PC", [("Hyperspectral camera", "Optical characterization", "HYPERSPECTRAL")]),
-    ("RAMAN-PC", "Raman PC", [("Raman spectrometer", "Raman spectroscopy", "RAMAN")]),
     ("SHEET-RESISTANCE-PC", "Sheet Resistance PC", [("Sheet resistance system", "Electrical characterization", "SHEET_RESISTANCE")]),
-    ("XRD-PC", "XRD PC", [("XRD system", "X-ray diffraction", "XRD")]),
     ("SEM-EDS-PC", "SEM-EDS PC", [("SEM-EDS system", "Electron microscopy and EDS", "SEM_EDS")]),
-    ("PROFILOMETRY-PC", "Profilometry PC", [("Profilometer", "Surface profilometry", "PROFILOMETRY")]),
 ]
 
 def seed():
