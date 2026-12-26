@@ -28,34 +28,62 @@ def _normal(s: str) -> str:
 
 
 def _resolve_step_instrument(step: dict[str, Any]) -> str | None:
-    """Resolve an instrument from its canonical technique, never its occurrence suffix."""
+    """Resolve a workflow step to an instrument registered on its target station.
+
+    Explicit per-step instrument IDs take precedence. Otherwise, the optional
+    technique_instruments configuration maps canonical technique/operation names
+    to instrument IDs. The mapped ID must still belong to the selected station.
+    """
+    cfg = load_config()
     machine_id = str(step.get("machine_id") or "")
-    station = _station_dirs().get(machine_id, {})
+    station = cfg.get("stations", {}).get(machine_id, {})
     configured = station.get("instruments", []) if isinstance(station, dict) else []
     configured_ids = list(configured.keys()) if isinstance(configured, dict) else list(configured)
     configured_ids = [str(value) for value in configured_ids if str(value).strip()]
 
+    def configured_match(value: str) -> str | None:
+        return next(
+            (item for item in configured_ids if _normal(item) == _normal(value)),
+            None,
+        )
+
     explicit = str(step.get("instrument_id") or "").strip()
     if explicit:
-        return next((value for value in configured_ids if _normal(value) == _normal(explicit)), None)
+        return configured_match(explicit)
 
     # Repeated techniques have suffixes such as _02. Strip only the generated
     # occurrence suffix before resolving the technique-to-instrument mapping.
     base_step_id = re.sub(r"_\d+$", "", str(step.get("step_id") or ""))
     technique_key = _normal(base_step_id)
-    aliases = {technique_key}
     operation_key = _normal(str(step.get("operation") or ""))
+    aliases = {technique_key}
     if operation_key:
         aliases.add(operation_key)
     if technique_key in {"thorlabs_camera", "thorcam"} or operation_key == "camera_capture":
         aliases.update({"thorlabs_camera", "thorcam"})
 
+    technique_map = cfg.get("technique_instruments", {})
+    if isinstance(technique_map, dict):
+        mapped_values = [
+            str(value).strip()
+            for key, value in technique_map.items()
+            if _normal(str(key)) in aliases and str(value).strip()
+        ]
+        normalized_mappings = {_normal(value) for value in mapped_values}
+        if mapped_values:
+            # Multiple aliases may be configured, but they must agree.
+            if len(normalized_mappings) != 1:
+                return None
+            # A configured mapping is authoritative. If it points to an
+            # instrument not registered on this station, fail closed.
+            return configured_match(mapped_values[0])
+
     matches = [
         value for value in configured_ids
         if _normal(value) in aliases
     ]
-    # Fail closed on ambiguous or unmapped techniques. Do not silently route an
-    # unrelated operation to the only instrument registered on a station.
+    # Backward-compatible exact matching remains available for techniques
+    # without an explicit mapping. Never select an arbitrary station instrument.
     return matches[0] if len(matches) == 1 else None
 
 
@@ -221,6 +249,19 @@ def parse_experiment_yaml(text: str):
         )
     steps=build_steps(doc)
     if not steps: raise ValueError('The experiment contains no enabled deposition, post-processing or characterization steps.')
+
+    # Validate the complete workflow at import time. Without this check, an
+    # unresolved later step could be discovered only after earlier physical
+    # operations (for example, deposition) have already run.
+    for step in steps:
+        instrument_id = _resolve_step_instrument(step)
+        if not instrument_id:
+            raise ValueError(
+                "No configured instrument matches workflow technique "
+                f"'{step['step_id']}' on station '{step['machine_id']}'. "
+                "Check stations.<machine>.instruments and technique_instruments "
+                "in orchestration_config.yaml."
+            )
     return doc, steps
 
 def _atomic_json(path: Path, payload: dict):
