@@ -92,7 +92,6 @@ def ensure_default_user() -> None:
             user = User(
                 username=DEFAULT_USERNAME,
                 display_name="SDL local user",
-                role="admin",
                 is_active=True,
                 password_hash=hash_password(DEFAULT_PASSWORD),
             )
@@ -189,5 +188,4 @@ def public_user(user: User) -> dict:
         "id": user.id,
         "username": user.username,
         "display_name": user.display_name or user.username,
-        "role": user.role,
     }
