@@ -210,3 +210,52 @@ def test_stopped_progress_keeps_already_issued_station_task_visible(monkeypatch,
     finally:
         db.close()
         engine.dispose()
+
+
+
+def test_done_progress_records_completion_timestamps(monkeypatch, tmp_path):
+    engine, db = _progress_session()
+    _configure_progress_writer(monkeypatch, tmp_path)
+    try:
+        _, experiment = _add_progress_experiment(db, status="completed")
+        deposition_done = datetime(2026, 12, 25, 16, 30, tzinfo=timezone.utc)
+        hyperspectral_done = datetime(2026, 12, 25, 16, 42, tzinfo=timezone.utc)
+        db.add_all([
+            Task(
+                task_id="task-deposition-done",
+                step_id="DEPOSITION",
+                name="Deposition (Sputtering)",
+                task_type="sputtering",
+                status="completed",
+                destination="data/EXP_0009__RUN2/EXP_0009__RUN2_sputtering",
+                experiment_id=experiment.id,
+                started_at=datetime(2026, 12, 25, 16, 20, tzinfo=timezone.utc),
+                completed_at=deposition_done,
+            ),
+            Task(
+                task_id="task-hyperspectral-done",
+                step_id="HYPERSPECTRAL",
+                name="Hyperspectral characterization",
+                task_type="hyperspectral",
+                status="completed",
+                destination="data/EXP_0009__RUN2/EXP_0009__RUN2_hyperspectral",
+                experiment_id=experiment.id,
+                started_at=datetime(2026, 12, 25, 16, 35, tzinfo=timezone.utc),
+                completed_at=hyperspectral_done,
+            ),
+        ])
+        db.flush()
+
+        path = orchestration.write_experiment_progress(db, experiment)
+        progress = yaml.safe_load(path.read_text(encoding="utf-8"))["progress"]
+
+        assert progress["started"] is True
+        assert progress["started_at"]
+        assert progress["stopped"] is False
+        assert progress["done"] is True
+        assert progress["done_at"]
+        assert all(step["done"] is True for step in progress["steps"])
+        assert all(step["stopped"] is False for step in progress["steps"])
+    finally:
+        db.close()
+        engine.dispose()
