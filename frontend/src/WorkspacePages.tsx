@@ -226,9 +226,9 @@ export function DataPage() {
           <span className="workspace-eyebrow">NOMAD SERVER</span>
           <div className="workspace-server-state">
             {serverHealth
-              ? <DataStatus value={serverHealth.server_alive === true ? 'online' : serverHealth.status} />
+              ? <DataStatus value={serverHealth.status} />
               : <DataStatus value={healthError ? 'offline' : 'checking'} />}
-            {serverHealth?.message && <span>{serverHealth.message}</span>}
+            {serverHealth && <span>{serverHealth.server_alive === true ? 'Server reachable.' : serverHealth.server_alive === false ? 'Server not reachable.' : ''} {serverHealth.message}</span>}
             {healthError && <span>{healthError}</span>}
           </div>
         </div>
