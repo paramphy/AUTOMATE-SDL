@@ -1,0 +1,166 @@
+from datetime import datetime, timezone
+
+import yaml
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.database.session import Base
+from app.models import Campaign, Experiment, Task
+from app import services_orchestration as orchestration
+
+
+SOURCE_YAML = """schema_version: '2.0'
+campaign_id: CMP_TEST
+campaign_name: Test campaign
+experiment_id: EXP_0009
+generated_at: '2026-12-25T16:23:16+00:00'
+materials:
+  elements: [Cu]
+  stoichiometry: {Cu: 0.85}
+synthesis:
+  deposition:
+    enabled: true
+    method: Sputtering
+  post_processing:
+    enabled: false
+characterization:
+  - technique: hyperspectral
+    enabled: true
+    mode: reflection_and_transmission
+"""
+
+
+def _progress_session():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)()
+    return engine, db
+
+
+def _add_progress_experiment(db, status="running"):
+    campaign = Campaign(
+        campaign_id="CMP_TEST__RUN2",
+        source_campaign_id="CMP_TEST",
+        run_number=2,
+        name="Test campaign",
+        status="running",
+    )
+    db.add(campaign)
+    db.flush()
+
+    experiment = Experiment(
+        experiment_id="EXP_0009__RUN2",
+        source_experiment_id="EXP_0009",
+        name="Cu-S test experiment",
+        campaign_id=campaign.id,
+        campaign_order=9,
+        status=status,
+        data_path="data/EXP_0009__RUN2",
+        source_yaml=SOURCE_YAML,
+        control_command="run",
+        current_step_index=2,
+    )
+    db.add(experiment)
+    db.flush()
+    return campaign, experiment
+
+
+def _configure_progress_writer(monkeypatch, tmp_path):
+    monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(
+        orchestration,
+        "load_config",
+        lambda: {
+            "routes": {
+                "sputtering": "DEPOSITION-PC",
+                "hyperspectral": "HYPERSPECTRAL-PC",
+            },
+            "operations": {},
+            "stations": {},
+        },
+    )
+
+
+def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp_path):
+    engine, db = _progress_session()
+    _configure_progress_writer(monkeypatch, tmp_path)
+    try:
+        campaign, experiment = _add_progress_experiment(db)
+
+        db.add_all([
+            Task(
+                task_id="task-deposition",
+                step_id="DEPOSITION",
+                name="Deposition (Sputtering)",
+                task_type="sputtering",
+                status="completed",
+                destination="data/EXP_0009__RUN2/EXP_0009__RUN2_sputtering",
+                experiment_id=experiment.id,
+                completed_at=datetime(2026, 12, 25, 16, 30, tzinfo=timezone.utc),
+            ),
+            Task(
+                task_id="task-hyperspectral",
+                step_id="HYPERSPECTRAL",
+                name="Hyperspectral characterization",
+                task_type="hyperspectral",
+                status="running",
+                destination="data/EXP_0009__RUN2/EXP_0009__RUN2_hyperspectral",
+                experiment_id=experiment.id,
+                started_at=datetime(2026, 12, 25, 16, 31, tzinfo=timezone.utc),
+            ),
+        ])
+        db.flush()
+
+        path = orchestration.write_experiment_progress(db, experiment)
+        saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+        progress = saved["progress"]
+
+        assert path.name == "progress.yaml"
+        assert saved["campaign_id"] == "CMP_TEST"
+        assert saved["experiment_id"] == "EXP_0009"
+        assert progress["experiment"]["runtime_experiment_id"] == experiment.experiment_id
+        assert progress["campaign"]["source_campaign_id"] == "CMP_TEST"
+        assert progress["campaign"]["execution_campaign_id"] == campaign.campaign_id
+        assert [step["status"] for step in progress["steps"]] == [
+            "completed",
+            "in_progress",
+        ]
+        assert progress["summary"]["completed_steps"] == 1
+        assert progress["summary"]["progress_percent"] == 50.0
+        assert progress["current_step"]["step_id"] == "HYPERSPECTRAL"
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_stopped_progress_keeps_already_issued_station_task_visible(monkeypatch, tmp_path):
+    engine, db = _progress_session()
+    _configure_progress_writer(monkeypatch, tmp_path)
+    try:
+        _, experiment = _add_progress_experiment(db, status="stopped")
+        db.add(Task(
+            task_id="task-deposition-still-running",
+            step_id="DEPOSITION",
+            name="Deposition (Sputtering)",
+            task_type="sputtering",
+            status="running",
+            destination="data/EXP_0009__RUN2/EXP_0009__RUN2_sputtering",
+            experiment_id=experiment.id,
+            started_at=datetime(2026, 12, 25, 16, 31, tzinfo=timezone.utc),
+        ))
+        db.flush()
+
+        path = orchestration.write_experiment_progress(db, experiment)
+        saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+        progress = saved["progress"]
+
+        assert progress["status"] == "stopped"
+        assert progress["stopped"] is True
+        assert progress["stopped_at"]
+        assert progress["summary"]["station_tasks_may_continue_after_stop"] is True
+        assert progress["steps"][0]["status"] == "in_progress"
+        assert progress["steps"][1]["status"] == "not_started"
+        assert progress["current_step"]["step_id"] == "DEPOSITION"
+    finally:
+        db.close()
+        engine.dispose()
