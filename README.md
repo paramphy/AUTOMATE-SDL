@@ -320,15 +320,25 @@ Orchestration/
 │   └── instruments/
 │       └── <INSTRUMENT_ID>.json
 └── data/
-    ├── <STANDALONE_EXPERIMENT_NAME>/
-    │   ├── experiment_progress.yaml
-    │   └── <EXPERIMENT_NAME>_<TECHNIQUE>/
-    ├── <CAMPAIGN_NAME>__<EXPERIMENT_NAME>/
-    │   ├── experiment_progress.yaml
-    │   └── <EXPERIMENT_NAME>_<TECHNIQUE>/
-    └── <CAMPAIGN_NAME>__RUN2__<EXPERIMENT_NAME>/
-        ├── experiment_progress.yaml
-        └── <EXPERIMENT_NAME>_<TECHNIQUE>/
+    ├── standalone/
+    │   └── <STANDALONE_EXPERIMENT_NAME>/
+    │       ├── experiment_progress.yaml
+    │       └── <TECHNIQUE>/
+    ├── <CAMPAIGN_NAME>/
+    │   ├── <EXPERIMENT_NAME_001>/
+    │   │   ├── experiment_progress.yaml
+    │   │   └── <TECHNIQUE>/
+    │   ├── <EXPERIMENT_NAME_002>/
+    │   │   ├── experiment_progress.yaml
+    │   │   └── <TECHNIQUE>/
+    │   └── ...
+    └── <CAMPAIGN_NAME>__RUN2/
+        ├── <EXPERIMENT_NAME_001>/
+        │   ├── experiment_progress.yaml
+        │   └── <TECHNIQUE>/
+        └── <EXPERIMENT_NAME_002>/
+            ├── experiment_progress.yaml
+            └── <TECHNIQUE>/
 ```
 
 The orchestrator publishes task instruction JSON files under instructions/<MACHINE_ID>/. Each station agent checks both machine_id and instrument_id in an instruction before claiming it, so multiple agents on one PC cannot consume each other's tasks. Agents publish task status JSON files under status/<MACHINE_ID>/.
@@ -337,7 +347,7 @@ When a target station or instrument has no fresh heartbeat, the task remains vis
 
 Station agents do not connect to the Control Center database or API. The shared-folder protocol is their communication channel.
 
-**Experiment data roots remain direct children of `data/`** so the read-only NOMAD dashboard can continue discovering each root's `experiment_manifest.json`. Standalone imports use the sanitized `experiment_name` (falling back to `name`, `description`, then the experiment ID). Campaign imports use `<CAMPAIGN_NAME>__<EXPERIMENT_NAME>` for the first run and `<CAMPAIGN_NAME>__RUN<n>__<EXPERIMENT_NAME>` for later `new_folder` runs. Measurement folders are named `<EXPERIMENT_NAME>_<TECHNIQUE>`. Internal runtime experiment IDs remain unchanged for database records, task identity, and station instructions. Existing persisted data paths are not automatically renamed or moved.
+**Experiment data follows a campaign → experiment → technique hierarchy.** A campaign run owns one folder directly under `data/`; each experiment is a child of that campaign folder, and each station writes into a technique-named directory inside the experiment folder. Standalone experiments are stored under `data/standalone/<EXPERIMENT_NAME>/`. Campaign run folders use the campaign name for the first run and append `__RUN<n>` for later runs created with `new_folder`. Internal runtime experiment IDs remain unchanged for database records, task identity, and station instructions. Existing persisted data paths are not automatically renamed or moved. The NOMAD discovery/upload path is not updated by this change and will need a separate update for the nested layout.
 
 Each experiment data root also contains an orchestrator-managed `experiment_progress.yaml`. The file retains the original experiment definition at the document root, including sample ID and sample metadata, all material elements and stoichiometry values, deposition and post-processing parameters, temperatures, pressures, rates, gas settings, recipe references, characterization settings, campaign definition, experiment name, and other source fields. The obsolete `materials.areal_density` field is not written. The orchestrator adds a compact `progress` section without replacing or summarizing the experimental definition.
 
@@ -409,8 +419,8 @@ The backend reads the campaign master and imports the experiments listed in `exp
 
 | Policy | Behaviour |
 |---|---|
-| **Create a new data folder** (`new_folder`) | Creates new runtime experiment IDs and descriptive experiment roots directly under `data/`. Later runs receive a `__RUN<n>` suffix. Previous run data is kept untouched. This is the recommended default. |
-| **Reuse latest data folder** (`replace_existing`) | Moves the latest run's experiment roots to sibling backup folders before reusing those same roots. Previous files are preserved. This is refused while an older run has pending, operator-waiting, running, or blocked station tasks. |
+| **Create a new data folder** (`new_folder`) | Creates a new campaign run folder under `data/`, with one child directory per experiment. Later runs receive a `__RUN<n>` suffix. Previous campaign folders are kept untouched. This is the recommended default. |
+| **Reuse latest data folder** (`replace_existing`) | Moves the latest nested campaign folder to one sibling backup folder, then reuses its original path. Previous files are preserved. For older flat layouts, existing experiment folders are backed up individually while the new nested campaign folder is created. This is refused while an older run has pending, operator-waiting, running, or blocked station tasks. |
 
 If a task's output directory already exists, the Control Center raises an output-conflict decision. The operator can move the existing output to a backup and continue, or stop that experiment. The application does not silently overwrite existing output.
 

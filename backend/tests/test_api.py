@@ -830,7 +830,7 @@ characterization: []
     try:
         result = experiment_api.import_experiment(ExperimentImport(yaml_text=source_yaml), db)
         experiment = db.query(Experiment).one()
-        expected_root = tmp_path / "data" / experiment_name
+        expected_root = tmp_path / "data" / "standalone" / experiment_name
 
         assert result["name"] == experiment_name
         assert experiment.name == experiment_name
@@ -910,7 +910,7 @@ def test_import_descriptive_campaign_and_experiment_paths_without_changing_runti
             folder / "experiments" / experiment_name / "experiment_setup.yaml"
         )
         assert experiment.data_path == str(
-            tmp_path / "data" / f"{campaign_name}__{experiment_name}"
+            tmp_path / "data" / campaign_name / experiment_name
         )
         assert experiment.experiment_id.startswith("EXP_0001__")
 
@@ -920,10 +920,7 @@ def test_import_descriptive_campaign_and_experiment_paths_without_changing_runti
         orchestration._create_next_task(db, experiment)
         task = db.query(Task).one()
         assert task.name == "Deposition (sputtering)"
-        assert task.destination == (
-            f"data/{campaign_name}__{experiment_name}/"
-            f"{experiment_name}_deposition"
-        )
+        assert task.destination == f"data/{campaign_name}/{experiment_name}/deposition"
         assert task.status == "dispatch_pending"
         assert published == []
         instruction = orchestration._instruction_payload(experiment, task)
@@ -1312,9 +1309,7 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
         )
         experiment_name = "Cu-Zn-S_deposition_test"
         first_root = Path(first_exp.data_path)
-        assert first_root == (
-            tmp_path / "data" / f"{campaign_name}__{experiment_name}"
-        )
+        assert first_root == tmp_path / "data" / campaign_name / experiment_name
         first_root.mkdir(parents=True)
         first_marker = first_root / "first_run.txt"
         first_marker.write_text("retain first run", encoding="utf-8")
@@ -1330,7 +1325,7 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
         )
         second_root = Path(second_exp.data_path)
         assert second_root == (
-            tmp_path / "data" / f"{campaign_name}__RUN2__{experiment_name}"
+            tmp_path / "data" / f"{campaign_name}__RUN2" / experiment_name
         )
         second_root.mkdir(parents=True)
         second_marker = second_root / "second_run.txt"
@@ -1358,15 +1353,15 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
         )
         assert third["run_number"] == 3
         assert third_exp.data_path == second_exp.data_path
-        assert not second_root.exists()
+        assert not second_root.parent.exists()
 
         backups = list(
-            second_root.parent.glob(f"{second_root.name}.backup-run3-*")
+            second_root.parent.parent.glob(f"{second_root.parent.name}.backup-run3-*")
         )
         assert len(backups) == 1
-        assert (backups[0] / "second_run.txt").read_text(encoding="utf-8") == (
-            "retain second run until backup"
-        )
+        assert (
+            backups[0] / experiment_name / "second_run.txt"
+        ).read_text(encoding="utf-8") == "retain second run until backup"
         assert first_marker.read_text(encoding="utf-8") == "retain first run"
 
         third_exp.status = "running"
@@ -1378,8 +1373,7 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
             .one()
         )
         expected_destination = (
-            Path(third_exp.data_path).relative_to(tmp_path)
-            / f"{experiment_name}_deposition"
+            Path(third_exp.data_path).relative_to(tmp_path) / "deposition"
         ).as_posix()
         assert task.destination == expected_destination
         assert task.status == "dispatch_pending"

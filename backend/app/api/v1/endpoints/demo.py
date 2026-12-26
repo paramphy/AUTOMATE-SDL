@@ -138,7 +138,7 @@ def setup_demo(db: Session = Depends(get_db)):
         name=doc["description"],
         status="ready",
         source_yaml=demo_yaml,
-        data_path=(Path(OUTPUT_DIRECTORY) / demo_folder).as_posix(),
+        data_path=(Path(OUTPUT_DIRECTORY) / "standalone" / demo_folder).as_posix(),
         control_command="run",
         current_step_index=0,
     )
@@ -194,7 +194,7 @@ def setup_parallel_demo_campaign(db: Session = Depends(get_db)):
             campaign_order=order,
             status="queued",
             data_path=(
-                Path(OUTPUT_DIRECTORY) / f"{campaign_data_folder}__{experiment_folder}"
+                Path(OUTPUT_DIRECTORY) / campaign_data_folder / experiment_folder
             ).as_posix(),
             source_yaml=source_yaml,
             control_command="run",

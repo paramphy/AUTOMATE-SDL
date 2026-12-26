@@ -341,11 +341,12 @@ def safe_data_folder_name(value: str | None, fallback: str) -> str:
 
 def _experiment_data_root(exp: Experiment) -> Path:
     """Resolve the experiment's configured output root inside shared storage."""
-    fallback_name = safe_data_folder_name(exp.name, exp.experiment_id)
+    # Preserve the original fallback for older database records without data_path.
+    # New imports always persist an explicit standalone or campaign-nested path.
     configured = (
         Path(exp.data_path)
         if exp.data_path
-        else Path(OUTPUT_DIRECTORY) / fallback_name
+        else Path(OUTPUT_DIRECTORY) / exp.experiment_id
     )
     if not configured.is_absolute():
         configured = SHARED_ROOT / configured
@@ -357,17 +358,31 @@ def _experiment_data_root(exp: Experiment) -> Path:
 
 
 def _task_output_destination(exp: Experiment, experiment_type: str) -> str:
-    """Build a descriptive station output folder under this run's data root.
+    """Build the technique output path under the experiment's data root.
 
-    The stable runtime experiment ID remains the task/database identity. Output
-    folders use the human-readable experiment name, including when a deliberate
-    replace-existing import reuses an older data root.
+    New layout:
+        data/<campaign>/<experiment>/<technique>/
+        data/standalone/<experiment>/<technique>/
+
+    Existing records with the historical flat data/<experiment>/ root retain
+    their previous <experiment-folder>_<technique> destination convention.
     """
     data_root = _experiment_data_root(exp)
-    relative_root = data_root.relative_to(Path(SHARED_ROOT).resolve())
-    experiment_component = safe_data_folder_name(exp.name, exp.experiment_id)
-    technique_component = safe_data_folder_name(experiment_type, "measurement")
-    return (relative_root / f"{experiment_component}_{technique_component}").as_posix()
+    shared_root = Path(SHARED_ROOT).resolve()
+    relative_root = data_root.relative_to(shared_root)
+    output_root = (Path(SHARED_ROOT) / OUTPUT_DIRECTORY).resolve()
+    try:
+        experiment_depth = len(data_root.relative_to(output_root).parts)
+    except ValueError:
+        experiment_depth = 1
+
+    if experiment_depth >= 2:
+        technique_component = safe_data_folder_name(experiment_type, "measurement")
+        return (relative_root / technique_component).as_posix()
+
+    # Backward compatibility for pre-existing flat records. Do not rename or
+    # redirect outputs for experiments already present in the database.
+    return (relative_root / f"{data_root.name}_{experiment_type}").as_posix()
 
 
 

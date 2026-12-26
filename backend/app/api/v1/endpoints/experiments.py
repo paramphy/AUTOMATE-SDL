@@ -77,7 +77,7 @@ def import_experiment(payload: ExperimentImport, db: Session = Depends(get_db)):
         doc.get("experiment_name") or doc.get("name") or doc.get("description") or experiment_id
     ).strip()
     data_folder_name = safe_data_folder_name(experiment_name, experiment_id)
-    data_root = Path(SHARED_ROOT) / OUTPUT_DIRECTORY / data_folder_name
+    data_root = Path(SHARED_ROOT) / OUTPUT_DIRECTORY / "standalone" / data_folder_name
     existing_path = db.query(Experiment).filter_by(data_path=str(data_root)).first()
     if data_root.exists() or existing_path:
         raise HTTPException(
