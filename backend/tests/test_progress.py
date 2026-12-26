@@ -18,6 +18,13 @@ materials:
   elements: [Cu]
   stoichiometry: {Cu: 0.85}
   areal_density: 725.5
+sample_id: SAMPLE_CUS_009
+sample_metadata:
+  sample_name: Cu-S combinatorial sample 009
+  substrate: Fused silica
+  geometry: Circular
+  substrate_position: P1
+  operator_notes: Sample has a visible deposition gradient.
 synthesis:
   deposition:
     enabled: true
@@ -32,8 +39,22 @@ synthesis:
       rate_%: 614.4
       combi: true
   post_processing:
-    enabled: false
-    methods: []
+    enabled: true
+    methods:
+    - Sulfurization
+    method: Sulfurization
+    atmosphere: Sulfur vapour
+    setpoints:
+      steps:
+      - gas_pressures_hPa:
+          Sulfur vapour: 21.12
+        flow: false
+        ramp_C/min: 24.61
+        temperature_C: 427.3
+        time_min: 14.73
+      cool_-C/min: 71.27
+      quench_at_%: 197.07
+      forced_cooling: true
     recipe_reference: null
 characterization:
   - technique: hyperspectral
@@ -115,6 +136,16 @@ def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp
                 completed_at=datetime(2026, 12, 25, 16, 30, tzinfo=timezone.utc),
             ),
             Task(
+                task_id="task-sulfurization",
+                step_id="POST_PROCESSING",
+                name="Post-processing (Sulfurization)",
+                task_type="sulfurization",
+                status="completed",
+                destination="data/EXP_0009__RUN2/EXP_0009__RUN2_sulfurization",
+                experiment_id=experiment.id,
+                completed_at=datetime(2026, 12, 25, 16, 31, tzinfo=timezone.utc),
+            ),
+            Task(
                 task_id="task-hyperspectral",
                 step_id="HYPERSPECTRAL",
                 name="Hyperspectral characterization",
@@ -138,7 +169,13 @@ def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp
         assert saved["campaign_id"] == "CMP_TEST"
         assert saved["experiment_id"] == "EXP_0009"
         assert saved["campaign_definition"] == "../../campaign_master.yaml"
+        assert saved["materials"]["stoichiometry"] == {"Cu": 0.85}
+        assert saved["materials"]["areal_density"] == 725.5
+        assert saved["sample_id"] == "SAMPLE_CUS_009"
+        assert saved["sample_metadata"]["operator_notes"] == "Sample has a visible deposition gradient."
         assert saved["synthesis"]["deposition"]["setpoints"]["pressure_mTorr"] == 1.98
+        assert saved["synthesis"]["post_processing"]["setpoints"]["steps"][0]["temperature_C"] == 427.3
+        assert saved["synthesis"]["post_processing"]["setpoints"]["steps"][0]["gas_pressures_hPa"]["Sulfur vapour"] == 21.12
         assert saved["characterization"][0]["processing"] == "default"
 
         assert progress["started"] is True
@@ -152,16 +189,20 @@ def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp
         assert progress["campaign"]["execution_campaign_id"] == campaign.campaign_id
         assert [step["status"] for step in progress["steps"]] == [
             "completed",
+            "completed",
             "in_progress",
         ]
         assert progress["steps"][0]["started"] is True
         assert progress["steps"][0]["done"] is True
         assert progress["steps"][0]["stopped"] is False
         assert progress["steps"][1]["started"] is True
-        assert progress["steps"][1]["done"] is False
+        assert progress["steps"][1]["done"] is True
         assert progress["steps"][1]["stopped"] is False
-        assert progress["summary"]["completed_steps"] == 1
-        assert progress["summary"]["progress_percent"] == 50.0
+        assert progress["steps"][2]["started"] is True
+        assert progress["steps"][2]["done"] is False
+        assert progress["steps"][2]["stopped"] is False
+        assert progress["summary"]["completed_steps"] == 2
+        assert round(progress["summary"]["progress_percent"], 1) == 66.7
         assert progress["current_step"]["step_id"] == "HYPERSPECTRAL"
     finally:
         db.close()
