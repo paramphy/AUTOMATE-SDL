@@ -246,7 +246,7 @@ Open the Control Center:
 
 The Vite development server proxies `/api` requests to `http://127.0.0.1:8000`.
 
-Sign in with user ID SDL and password SDL. The first backend startup creates the local account. Use this fixed default only on a trusted laboratory network; do not expose port 8000 to the public internet.
+On a new installation, create the initial local account on the sign-in page. On an existing installation, sign in with its existing credentials and change the password before operating the system.
 
 For a laboratory installation, use the laboratory's approved method to keep the backend and frontend processes running. The commands above are the development-server startup instructions; they do not configure a Windows service or scheduled task.
 
