@@ -15,9 +15,8 @@ campaign_name: Test campaign
 experiment_id: EXP_0009
 generated_at: '2026-12-25T16:23:16+00:00'
 materials:
-  elements: [Cu]
-  stoichiometry: {Cu: 0.85}
-  areal_density: 725.5
+  elements: [Cu, Zn]
+  stoichiometry: {Cu: 0.85, Zn: 0.15}
 sample_id: SAMPLE_CUS_009
 sample_metadata:
   sample_name: Cu-S combinatorial sample 009
@@ -35,6 +34,7 @@ synthesis:
       thickness_AD: 784.6
       composition:
         Cu: 0.85
+        Zn: 0.15
       pressure_mTorr: 1.98
       rate_%: 614.4
       combi: true
@@ -169,8 +169,13 @@ def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp
         assert saved["campaign_id"] == "CMP_TEST"
         assert saved["experiment_id"] == "EXP_0009"
         assert saved["campaign_definition"] == "../../campaign_master.yaml"
-        assert saved["materials"]["stoichiometry"] == {"Cu": 0.85}
-        assert saved["materials"]["areal_density"] == 725.5
+        assert saved["materials"]["elements"] == ["Cu", "Zn"]
+        assert saved["materials"]["stoichiometry"] == {"Cu": 0.85, "Zn": 0.15}
+        assert "areal_density" not in saved["materials"]
+        assert saved["synthesis"]["deposition"]["setpoints"]["composition"] == {
+            "Cu": 0.85,
+            "Zn": 0.15,
+        }
         assert saved["sample_id"] == "SAMPLE_CUS_009"
         assert saved["sample_metadata"]["operator_notes"] == "Sample has a visible deposition gradient."
         assert saved["synthesis"]["deposition"]["setpoints"]["pressure_mTorr"] == 1.98
@@ -178,20 +183,16 @@ def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp
         assert saved["synthesis"]["post_processing"]["setpoints"]["steps"][0]["gas_pressures_hPa"]["Sulfur vapour"] == 21.12
         assert saved["characterization"][0]["processing"] == "default"
 
+        assert set(progress) == {"started", "stopped", "done", "steps"}
         assert progress["started"] is True
-        assert progress["started_at"]
         assert progress["stopped"] is False
-        assert progress["stopped_at"] is None
         assert progress["done"] is False
-        assert progress["done_at"] is None
-        assert progress["experiment"]["runtime_experiment_id"] == experiment.experiment_id
-        assert progress["campaign"]["source_campaign_id"] == "CMP_TEST"
-        assert progress["campaign"]["execution_campaign_id"] == campaign.campaign_id
-        assert [step["status"] for step in progress["steps"]] == [
-            "completed",
-            "completed",
-            "in_progress",
+        assert [step["step_id"] for step in progress["steps"]] == [
+            "DEPOSITION",
+            "POST_PROCESSING",
+            "HYPERSPECTRAL",
         ]
+        assert all(set(step) == {"step_id", "name", "started", "stopped", "done"} for step in progress["steps"])
         assert progress["steps"][0]["started"] is True
         assert progress["steps"][0]["done"] is True
         assert progress["steps"][0]["stopped"] is False
@@ -201,9 +202,7 @@ def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp
         assert progress["steps"][2]["started"] is True
         assert progress["steps"][2]["done"] is False
         assert progress["steps"][2]["stopped"] is False
-        assert progress["summary"]["completed_steps"] == 2
-        assert round(progress["summary"]["progress_percent"], 1) == 66.7
-        assert progress["current_step"]["step_id"] == "HYPERSPECTRAL"
+
     finally:
         db.close()
         engine.dispose()
@@ -230,31 +229,24 @@ def test_stopped_progress_keeps_already_issued_station_task_visible(monkeypatch,
         saved = yaml.safe_load(path.read_text(encoding="utf-8"))
         progress = saved["progress"]
 
-        assert progress["status"] == "stopped"
+        assert set(progress) == {"started", "stopped", "done", "steps"}
         assert progress["started"] is True
-        assert progress["started_at"]
         assert progress["stopped"] is True
-        assert progress["stopped_at"]
         assert progress["done"] is False
-        assert progress["done_at"] is None
-        assert progress["summary"]["station_tasks_may_continue_after_stop"] is True
-        assert progress["steps"][0]["status"] == "in_progress"
         assert progress["steps"][0]["started"] is True
         assert progress["steps"][0]["stopped"] is True
         assert progress["steps"][0]["done"] is False
-        assert progress["steps"][0]["station_task_may_continue_after_stop"] is True
-        assert progress["steps"][1]["status"] == "not_started"
         assert progress["steps"][1]["started"] is False
         assert progress["steps"][1]["stopped"] is True
         assert progress["steps"][1]["done"] is False
-        assert progress["current_step"]["step_id"] == "DEPOSITION"
+
     finally:
         db.close()
         engine.dispose()
 
 
 
-def test_done_progress_records_completion_timestamps(monkeypatch, tmp_path):
+def test_done_progress_records_boolean_completion_flags(monkeypatch, tmp_path):
     engine, db = _progress_session()
     _configure_progress_writer(monkeypatch, tmp_path)
     try:
@@ -301,13 +293,34 @@ def test_done_progress_records_completion_timestamps(monkeypatch, tmp_path):
         path = orchestration.write_experiment_progress(db, experiment)
         progress = yaml.safe_load(path.read_text(encoding="utf-8"))["progress"]
 
+        assert set(progress) == {"started", "stopped", "done", "steps"}
         assert progress["started"] is True
-        assert progress["started_at"]
         assert progress["stopped"] is False
         assert progress["done"] is True
-        assert progress["done_at"]
+        assert all(step["started"] is True for step in progress["steps"])
         assert all(step["done"] is True for step in progress["steps"])
         assert all(step["stopped"] is False for step in progress["steps"])
+    finally:
+        db.close()
+        engine.dispose()
+
+
+
+def test_legacy_areal_density_is_omitted_from_progress_file(monkeypatch, tmp_path):
+    engine, db = _progress_session()
+    _configure_progress_writer(monkeypatch, tmp_path)
+    try:
+        _, experiment = _add_progress_experiment(db)
+        experiment.source_yaml = SOURCE_YAML.replace(
+            "stoichiometry: {Cu: 0.85, Zn: 0.15}",
+            "stoichiometry: {Cu: 0.85, Zn: 0.15}\\n  areal_density: 725.5",
+        )
+
+        path = orchestration.write_experiment_progress(db, experiment)
+        saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+
+        assert "areal_density" not in saved["materials"]
+        assert saved["materials"]["elements"] == ["Cu", "Zn"]
     finally:
         db.close()
         engine.dispose()
