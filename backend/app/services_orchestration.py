@@ -41,7 +41,7 @@ def _resolve_step_instrument(step: dict[str, Any]) -> str | None:
 
     # Repeated techniques have suffixes such as _02. Strip only the generated
     # occurrence suffix before resolving the technique-to-instrument mapping.
-    base_step_id = re.sub(r"_\\d+$", "", str(step.get("step_id") or ""))
+    base_step_id = re.sub(r"_\d+$", "", str(step.get("step_id") or ""))
     technique_key = _normal(base_step_id)
     aliases = {technique_key}
     if technique_key in {"thorlabs_camera", "thorcam"}:
