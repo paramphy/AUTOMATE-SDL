@@ -247,7 +247,11 @@ def write_experiment_progress(db: Session, exp: Experiment) -> Path:
         step_records.append({
             "step_id": step_id,
             "name": step.get("name"),
-            "started": bool(attempts),
+            "started": any(
+                task.started_at is not None
+                or task.status in {"running", "completed", "failed"}
+                for task in attempts
+            ),
             "stopped": bool(experiment_stopped and not step_done),
             "done": step_done,
         })
