@@ -197,16 +197,16 @@ synthesis:
   post_processing:
     enabled: false
 characterization:
-  - technique: raman
+  - technique: hyperspectral
     enabled: true
-    measurement_mode: map
+    measurement_mode: reflection
 """
     _, steps = parse_experiment_yaml(source)
 
     assert len(steps) == 1
-    assert steps[0]["experiment_type"] == "raman"
-    assert steps[0]["experiment_name"] == "raman"
-    assert steps[0]["parameters"]["measurement_mode"] == "map"
+    assert steps[0]["experiment_type"] == "hyperspectral"
+    assert steps[0]["experiment_name"] == "hyperspectral"
+    assert steps[0]["parameters"]["measurement_mode"] == "reflection"
 
 
 
@@ -215,12 +215,12 @@ def test_task_records_instrument_identity():
 
     task = Task(
         task_id="task-test-instrument",
-        step_id="RAMAN",
-        name="Raman measurement",
-        instrument_id="RAMAN",
+        step_id="HYPERSPECTRAL",
+        name="Hyperspectral measurement",
+        instrument_id="HYPERSPECTRAL",
     )
 
-    assert task.instrument_id == "RAMAN"
+    assert task.instrument_id == "HYPERSPECTRAL"
 
 
 def test_task_schema_compatibility_adds_instrument_identity():

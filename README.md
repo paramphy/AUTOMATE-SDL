@@ -189,11 +189,8 @@ The default configuration includes the following technique-to-station routes:
 | Sulfurization | `SULFURIZATION-PC` |
 | ThorCam | `SULFURIZATION-PC` |
 | Hyperspectral | `HYPERSPECTRAL-PC` |
-| Raman | `RAMAN-PC` |
 | Sheet resistance | `SHEET-RESISTANCE-PC` |
-| XRD | `XRD-PC` |
 | SEM-EDS | `SEM-EDS-PC` |
-| Profilometry | `PROFILOMETRY-PC` |
 | Demo measurement/analysis | `DEMO-PC` |
 | Thermodynamic database generation | `SIMULATION-PC` |
 

@@ -40,21 +40,12 @@ stations:
   HYPERSPECTRAL-PC:
     name: Hyperspectral PC
     instruments: [HYPERSPECTRAL]
-  RAMAN-PC:
-    name: Raman PC
-    instruments: [RAMAN]
   SHEET-RESISTANCE-PC:
     name: Sheet Resistance PC
     instruments: [SHEET_RESISTANCE]
-  XRD-PC:
-    name: XRD PC
-    instruments: [XRD]
   SEM-EDS-PC:
     name: SEM-EDS PC
     instruments: [SEM_EDS]
-  PROFILOMETRY-PC:
-    name: Profilometry PC
-    instruments: [PROFILOMETRY]
   DEMO-PC:
     name: Demo Machine
     instruments: [DEMO-INSTRUMENT, DEMO-INSTRUMENT-A, DEMO-INSTRUMENT-B]
@@ -71,10 +62,7 @@ routes:
   sulfurization: SULFURIZATION-PC
   hyperspectral: HYPERSPECTRAL-PC
   sheet_resistance: SHEET-RESISTANCE-PC
-  xrd: XRD-PC
-  raman: RAMAN-PC
   sem_eds: SEM-EDS-PC
-  profilometry: PROFILOMETRY-PC
   thorcam: SULFURIZATION-PC
   demo_measurement: DEMO-PC
   demo_analysis: DEMO-PC
@@ -87,11 +75,8 @@ technique_instruments:
   sputtering: SPUTTERING
   sulfurization: SULFURIZATION
   hyperspectral: HYPERSPECTRAL
-  raman: RAMAN
   sheet_resistance: SHEET_RESISTANCE
-  xrd: XRD
   sem_eds: SEM_EDS
-  profilometry: PROFILOMETRY
   thorcam: THORCAM
   thorlabs_camera: THORCAM
   demo_measurement: DEMO-INSTRUMENT
