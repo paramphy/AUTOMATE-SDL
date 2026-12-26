@@ -23,6 +23,12 @@ settings:
   monitor_interval_seconds: 2
   demo_mode_enabled: true
 
+# NOMAD API connectivity check (read-only; no upload credentials are used).
+# Set api_url to the API base URL for your NOMAD deployment, ending in /api/v1.
+nomad:
+  api_url: ''
+  timeout_seconds: 5
+
 stations:
   DEPOSITION-PC:
     name: Deposition PC
