@@ -1,4 +1,4 @@
-"""Local single-user authentication for the AUTOMATE SDL Control Center."""
+"""Local authentication helpers for the AUTOMATE SDL Control Center."""
 
 from __future__ import annotations
 
@@ -8,21 +8,55 @@ import hmac
 import json
 import os
 import secrets
+import threading
 import time
+from collections import defaultdict, deque
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.config import DATA_DIR
-from app.database.session import SessionLocal, get_db
+from app.database.session import get_db
 from app.models import User
 
 COOKIE_NAME = "sdl_session"
 SESSION_TTL_SECONDS = 12 * 60 * 60
 PBKDF2_ITERATIONS = 310_000
-DEFAULT_USERNAME = "SDL"
-DEFAULT_PASSWORD = "SDL"
+LOGIN_WINDOW_SECONDS = 15 * 60
+LOGIN_MAX_ATTEMPTS = 5
+_LOGIN_ATTEMPTS: dict[str, deque[float]] = defaultdict(deque)
+_LOGIN_LOCK = threading.Lock()
 _SECRET_FILE = DATA_DIR / "auth_secret.key"
+
+
+def _login_client_key(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def check_login_rate_limit(request: Request) -> None:
+    now = time.monotonic()
+    key = _login_client_key(request)
+    with _LOGIN_LOCK:
+        attempts = _LOGIN_ATTEMPTS[key]
+        while attempts and now - attempts[0] >= LOGIN_WINDOW_SECONDS:
+            attempts.popleft()
+        if len(attempts) >= LOGIN_MAX_ATTEMPTS:
+            retry_after = max(1, int(LOGIN_WINDOW_SECONDS - (now - attempts[0])))
+            raise HTTPException(
+                status_code=429,
+                detail=f"Too many failed login attempts. Try again in {retry_after} seconds.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+
+def record_failed_login(request: Request) -> None:
+    with _LOGIN_LOCK:
+        _LOGIN_ATTEMPTS[_login_client_key(request)].append(time.monotonic())
+
+
+def clear_failed_logins(request: Request) -> None:
+    with _LOGIN_LOCK:
+        _LOGIN_ATTEMPTS.pop(_login_client_key(request), None)
 
 
 def _b64encode(value: bytes) -> str:
@@ -61,7 +95,14 @@ def hash_password(password: str) -> str:
     digest = hashlib.pbkdf2_hmac(
         "sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS
     )
-    return "pbkdf2_sha256$" + str(PBKDF2_ITERATIONS) + "$" + _b64encode(salt) + "$" + _b64encode(digest)
+    return (
+        "pbkdf2_sha256$"
+        + str(PBKDF2_ITERATIONS)
+        + "$"
+        + _b64encode(salt)
+        + "$"
+        + _b64encode(digest)
+    )
 
 
 def verify_password(password: str, encoded_hash: str | None) -> bool:
@@ -81,27 +122,6 @@ def verify_password(password: str, encoded_hash: str | None) -> bool:
         return hmac.compare_digest(actual, expected)
     except (ValueError, TypeError):
         return False
-
-
-def ensure_default_user() -> None:
-    """Create the requested local SDL account without resetting an existing password."""
-    db = SessionLocal()
-    try:
-        user = db.query(User).filter_by(username=DEFAULT_USERNAME).first()
-        if user is None:
-            user = User(
-                username=DEFAULT_USERNAME,
-                display_name="SDL local user",
-                is_active=True,
-                password_hash=hash_password(DEFAULT_PASSWORD),
-            )
-            db.add(user)
-        elif not user.password_hash:
-            # One-time migration for the existing placeholder user record.
-            user.password_hash = hash_password(DEFAULT_PASSWORD)
-        db.commit()
-    finally:
-        db.close()
 
 
 def create_session_token(user: User) -> str:
@@ -170,14 +190,15 @@ def get_current_user(
             detail="Authentication required.",
         )
 
-    user = db.query(User).filter_by(id=payload["sub"], username=payload.get("username")).first()
+    user = db.query(User).filter_by(
+        id=payload["sub"], username=payload.get("username")
+    ).first()
     if user is None or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session is no longer valid.",
         )
 
-    # The audit middleware reads these scalar values after endpoint dependencies finish.
     request.state.auth_user_id = user.id
     request.state.auth_username = user.username
     return user

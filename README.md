@@ -200,14 +200,11 @@ The configured `operations` values must match the operation names registered by 
 
 ### Local Control Center login
 
-The initial local account is:
+New installations do not receive a published default password. On first start, the sign-in page prompts the operator to create the initial local account with a password of at least 12 characters. Initial setup is disabled automatically after that account has been created.
 
-- **User ID:** SDL
-- **Password:** SDL
+Existing installations retain their existing local account when upgraded. Sign in using the credentials already configured on that installation and change the password immediately using the workspace header. Login attempts are rate-limited (five failed attempts per client address within 15 minutes). Passwords are stored as salted PBKDF2 hashes, sessions use HTTP-only cookies, and authenticated state-changing API requests are recorded in the local SQLite audit_logs table.
 
-All operational API routes require an authenticated session. The health check and login endpoint remain public. The backend stores a salted password hash and issues an HTTP-only session cookie; authenticated state-changing API requests are recorded in the local SQLite audit_logs table.
-
-This is a deliberately minimal, single-user setup. The fixed default credentials are not suitable for an internet-facing or untrusted network. Keep port 8000 reachable only from the trusted laboratory network. The signing key is generated in backend/data/auth_secret.key and must be preserved with the local backend data.
+This remains a single-account setup, so the audit log cannot distinguish individual operators. Initial setup is public only until the first account is created; keep port 8000 reachable only from the trusted, isolated laboratory network during setup and operation. The signing key is generated in backend/data/auth_secret.key and must be preserved with the local backend data.
 
 ### Settings page
 
@@ -249,7 +246,7 @@ Open the Control Center:
 
 The Vite development server proxies `/api` requests to `http://127.0.0.1:8000`.
 
-Sign in with user ID SDL and password SDL. The first backend startup creates the local account. Use this fixed default only on a trusted laboratory network; do not expose port 8000 to the public internet.
+On a new installation, create the initial local account on the sign-in page. On an existing installation, sign in with its existing credentials and change the password before operating the system.
 
 For a laboratory installation, use the laboratory's approved method to keep the backend and frontend processes running. The commands above are the development-server startup instructions; they do not configure a Windows service or scheduled task.
 
@@ -327,7 +324,7 @@ Orchestration/
 
 The orchestrator publishes task instruction JSON files under instructions/<MACHINE_ID>/. Each station agent checks both machine_id and instrument_id in an instruction before claiming it, so multiple agents on one PC cannot consume each other's tasks. Agents publish task status JSON files under status/<MACHINE_ID>/.
 
-When a target station or instrument has no fresh heartbeat, the task remains visible as waiting_for_station. Once both machine and instrument heartbeats are fresh, the orchestrator publishes the instruction. Station agents refresh heartbeat files from a background thread while operator dialogs or instrument operations block the main loop.
+When a target station or instrument has no fresh heartbeat, the task remains visible as waiting_for_station. Once both machine and instrument heartbeats are fresh, the orchestrator commits a dispatch intent before publishing the instruction. A recovery pass reconciles the stable task ID against instruction, claimed, and status files so a scheduler restart does not create a second physical attempt. A fresh heartbeat from any configured instrument also confirms that the shared host is alive; one instrument process is not the sole owner of machine liveness. Station agents refresh heartbeat files from a background thread while operator dialogs or instrument operations block the main loop.
 
 Station agents do not connect to the Control Center database or API. The shared-folder protocol is their communication channel.
 
@@ -337,7 +334,7 @@ The `progress` section contains only boolean `started`, `stopped`, and `done` fl
 
 The orchestrator refreshes this snapshot after each monitoring cycle and only rewrites it when tracked information changes. Updates use a temporary file followed by an atomic replacement, so readers should not see a partially written YAML document. Do not edit `experiment_progress.yaml` manually; it is generated from the imported experiment YAML and the orchestrator's task records.
 
-**Stop semantics are preserved:** the `stopped` flags describe the orchestrator workflow. They do not mean that an operation already issued to a station has been interrupted; the station and local operator remain responsible for that operation.
+**Stop semantics are preserved:** the `stopped` flags describe the orchestrator workflow. They do not mean that an operation already issued to a station has been interrupted; the station and local operator remain responsible for that operation. Tasks in `waiting_for_station` or `dispatch_pending` are cancelled only if no instruction, claimed, or status file exists. The dispatcher atomically claims a `dispatch_pending` task by moving it to `dispatching`; once that claim wins, Stop treats the handoff as in flight and it may still reach the station. A dispatcher restart reconciles or republishes the same task ID.
 
 ### Heartbeat files
 
@@ -483,8 +480,9 @@ Interactive API documentation is available at `http://localhost:8000/docs`.
 The main endpoints include:
 
 - `GET /api/v1/health` (public)
-- `POST /api/v1/auth/login` (public)
-- `GET /api/v1/auth/me` and `POST /api/v1/auth/logout` (authenticated)
+- `GET /api/v1/auth/setup-status` and `POST /api/v1/auth/setup` (public; setup closes after the first account is created)
+- `POST /api/v1/auth/login` (public, rate-limited)
+- `GET /api/v1/auth/me`, `POST /api/v1/auth/logout`, and `POST /api/v1/auth/change-password` (authenticated)
 - `GET /api/v1/data/nomad-manifests` (authenticated)
 - `GET /api/v1/data/nomad-health` (authenticated)
 - `GET /api/v1/machines`
@@ -506,6 +504,7 @@ The main endpoints include:
 - `POST /api/v1/experiments/{experiment_id}/resume`
 - `POST /api/v1/experiments/{experiment_id}/abort`
 - `GET /api/v1/tasks`
+- `POST /api/v1/tasks/{task_id}/mark-failed` (requires confirmation that the instrument was physically checked; only allowed after its heartbeat becomes stale)
 
 Demo endpoints are under `/api/v1/demo` and are available only when demo mode is enabled.
 

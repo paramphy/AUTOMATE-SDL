@@ -24,11 +24,11 @@ Change this path only if Campaign Manager stores campaign folders somewhere else
 
 ## Local login and API access
 
-The initial local account is user ID SDL with password SDL. The backend creates this account on first startup and stores a salted password hash in SQLite; it does not store the plain-text password in the database.
+A new installation has no default credentials. On first start, the Control Center prompts the operator to create the initial local account with a password of at least 12 characters. The setup endpoint closes as soon as that first account is created.
 
-The health check and POST /api/v1/auth/login are public. All operational API routers require the HTTP-only session cookie issued at login. Successful login and authenticated state-changing API requests are written to the audit_logs table. The signing key is generated at backend/data/auth_secret.key; preserve it with the local backend data.
+Existing installations retain their existing user record during upgrade. Sign in with the existing credentials and change the password immediately from the workspace header. Login attempts are rate-limited to five failed attempts per client address within 15 minutes. Passwords are stored as salted PBKDF2 hashes; sessions use HTTP-only cookies. Successful login and authenticated state-changing API requests are written to the audit_logs table.
 
-This is a single-user convenience login, not an internet-facing security system. Keep the backend port accessible only on the trusted laboratory network.
+This release keeps one local operator account, so the audit trail cannot distinguish individual operators. It is not an internet-facing security system. Keep the backend port accessible only on the trusted laboratory network. The signing key is generated at backend/data/auth_secret.key; preserve it with the local backend data.
 
 ## Campaign import
 

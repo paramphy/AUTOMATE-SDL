@@ -15,7 +15,7 @@ from app.api.v1.endpoints import (
     machines,
     tasks,
 )
-from app.core.auth import ensure_default_user, get_current_user
+from app.core.auth import get_current_user
 from app.database.schema_compat import ensure_schema
 from app.database.session import SessionLocal
 from app.models import AuditLog
@@ -27,14 +27,18 @@ async def lifespan(app: FastAPI):
     import asyncio
 
     ensure_schema()
-    ensure_default_user()
-    monitor = asyncio.create_task(start_monitor())
-    yield
-    monitor.cancel()
+    monitor = None
+    if not getattr(app.state, "disable_scheduler", False):
+        monitor = asyncio.create_task(start_monitor())
     try:
-        await monitor
-    except asyncio.CancelledError:
-        pass
+        yield
+    finally:
+        if monitor is not None:
+            monitor.cancel()
+            try:
+                await monitor
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(

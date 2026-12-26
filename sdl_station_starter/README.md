@@ -54,7 +54,7 @@ The popup is mandatory for every task by default. **Problem** publishes `blocked
 4. Submit a capture task (adjust the path as needed):
 
    ```powershell
-   python examples/submit_task.py --shared Z:\SDL-SHARED --machine HYPERSPECTRAL-PC --instrument THORCAM --operation camera.capture --experiment EXP_0001 --sample SAMPLE_001 --parameters '{"output_path":"data/EXP_0001/hyperspectral/thorcam_test.tif","exposure_ms":10,"gain":0,"binning":1}'
+   python examples/submit_task.py --shared Z:\SDL-SHARED --machine SULFURIZATION-PC --instrument THORCAM --operation camera.capture --experiment EXP_0001 --sample SAMPLE_001 --parameters '{"output_path":"data/EXP_0001/hyperspectral/thorcam_test.tif","exposure_ms":10,"gain":0,"binning":1}'
    ```
 
 The camera Station expects the wrapper interface previously discussed: `from thorcam_api import ThorCam`, context-manager use, `set_parameters(exposure_ms=..., gain=..., binning=...)`, `capture()`, and `save(frame, path)`. I have not been able to inspect the currently installed `thorcam_api` source in this conversation, so verify these method signatures against the installed v0.1 package before connecting the camera. If they differ, only the `check_instrument()` and `execute()` hooks should need adjustment.
@@ -67,7 +67,7 @@ The Station can run as a background process, but Tkinter needs an interactive de
 
 ## Task and status conventions
 
-Instruction JSON requires `operation`; recommended fields are `task_id`, `experiment_id`, `sample_id`, `machine_id`, `instrument_id`, `parameters`, and `operator_instructions`. The Station accepts omitted machine/instrument IDs but validates them when present.
+Instruction JSON requires `operation`; recommended fields are `task_id`, `experiment_id`, `sample_id`, `machine_id`, `instrument_id`, `parameters`, and `operator_instructions`. The Station requires exact `machine_id` and `instrument_id` matches before claiming an instruction. Each instrument agent skips instructions addressed to other instruments sharing the same machine inbox.
 
 Statuses currently published: `waiting_for_operator`, `running`, `completed`, `blocked`, `cancelled`, `failed`. Machine heartbeat states include `online`, `busy`, `offline`; instrument heartbeat states include `ready`, `unavailable`, `waiting_for_operator`, `busy`, `fault`, `offline`.
 

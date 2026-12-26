@@ -20,49 +20,133 @@ def test_password_hash_is_salted_and_verified():
     assert not verify_password("wrong", first_hash)
 
 
-def test_local_sdl_login_protects_api_and_records_actions():
-    from fastapi.testclient import TestClient
-    from app.database.session import SessionLocal
-    from app.models import AuditLog
+def test_local_sdl_login_protects_api_and_records_actions(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
 
-    with TestClient(app) as test_client:
-        assert test_client.get("/api/v1/health").status_code == 200
-        assert test_client.get("/api/v1/machines").status_code == 401
-        assert test_client.post(
-            "/api/v1/auth/login",
-            json={"username": "SDL", "password": "not-the-password"},
-        ).status_code == 401
+    from app import main as main_module
+    from app.core import auth as auth_module
+    from app.database import session as database_session
+    from app.database.session import Base
+    from app.models import AuditLog, User
 
-        response = test_client.post(
-            "/api/v1/auth/login",
-            json={"username": "SDL", "password": "SDL"},
+    # This test must never initialize the lab database or start the real scheduler.
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    test_session_local = sessionmaker(
+        bind=engine,
+        autocommit=False,
+        autoflush=False,
+        expire_on_commit=False,
+    )
+    monkeypatch.setattr(database_session, "SessionLocal", test_session_local)
+    monkeypatch.setattr(auth_module, "SessionLocal", test_session_local, raising=False)
+    monkeypatch.setattr(main_module, "SessionLocal", test_session_local)
+    monkeypatch.setattr(main_module, "ensure_schema", lambda: None)
+    monkeypatch.setattr(app.state, "disable_scheduler", True, raising=False)
+
+    # Simulate a pre-auth placeholder user row with no usable password hash.
+    legacy_db = test_session_local()
+    legacy_db.add(
+        User(
+            username="SDL",
+            display_name="Legacy placeholder",
+            role="researcher",
+            is_active=True,
+            password_hash=None,
         )
-        assert response.status_code == 200
-        assert response.json()["user"]["username"] == "SDL"
-        assert "httponly" in response.headers.get("set-cookie", "").lower()
-        assert test_client.get("/api/v1/auth/me").status_code == 200
-        assert test_client.get("/api/v1/machines").status_code == 200
-        assert test_client.post("/api/v1/experiments/NO_SUCH_EXPERIMENT/start").status_code == 404
+    )
+    legacy_db.commit()
+    legacy_db.close()
 
-        db = SessionLocal()
-        try:
-            audit = (
-                db.query(AuditLog)
-                .filter_by(
-                    username="SDL",
-                    method="POST",
-                    path="/api/v1/experiments/NO_SUCH_EXPERIMENT/start",
-                )
-                .order_by(AuditLog.id.desc())
-                .first()
+    try:
+        with TestClient(app) as test_client:
+            assert test_client.get("/api/v1/health").status_code == 200
+            assert test_client.get("/api/v1/machines").status_code == 401
+            assert test_client.get("/api/v1/auth/setup-status").json() == {
+                "setup_required": True
+            }
+
+            setup = test_client.post(
+                "/api/v1/auth/setup",
+                json={
+                    "username": "SDL",
+                    "display_name": "Laboratory operator",
+                    "password": "InitialLabPassphrase2026!",
+                },
             )
-            assert audit is not None
-            assert audit.status_code == 404
-        finally:
-            db.close()
+            assert setup.status_code == 201
+            assert setup.json()["user"]["username"] == "SDL"
+            assert "httponly" in setup.headers.get("set-cookie", "").lower()
+            upgraded_user = test_session_local().query(User).filter_by(username="SDL").one()
+            assert upgraded_user.role == "admin"
+            assert upgraded_user.password_hash is not None
+            assert test_client.get("/api/v1/auth/setup-status").json() == {
+                "setup_required": False
+            }
+            assert test_client.post(
+                "/api/v1/auth/setup",
+                json={
+                    "username": "SECOND",
+                    "password": "AnotherInitialPassphrase2026!",
+                },
+            ).status_code == 409
 
-        assert test_client.post("/api/v1/auth/logout").status_code == 200
-        assert test_client.get("/api/v1/machines").status_code == 401
+            assert test_client.get("/api/v1/auth/me").status_code == 200
+            assert test_client.get("/api/v1/machines").status_code == 200
+            assert test_client.post(
+                "/api/v1/experiments/NO_SUCH_EXPERIMENT/start"
+            ).status_code == 404
+
+            db = test_session_local()
+            try:
+                audit = (
+                    db.query(AuditLog)
+                    .filter_by(
+                        username="SDL",
+                        method="POST",
+                        path="/api/v1/experiments/NO_SUCH_EXPERIMENT/start",
+                    )
+                    .order_by(AuditLog.id.desc())
+                    .first()
+                )
+                assert audit is not None
+                assert audit.status_code == 404
+            finally:
+                db.close()
+
+            changed = test_client.post(
+                "/api/v1/auth/change-password",
+                json={
+                    "current_password": "InitialLabPassphrase2026!",
+                    "new_password": "LaboratoryPassphrase2026!",
+                },
+            )
+            assert changed.status_code == 200
+            assert test_client.post("/api/v1/auth/logout").status_code == 200
+            assert test_client.get("/api/v1/machines").status_code == 401
+            assert test_client.post(
+                "/api/v1/auth/login",
+                json={
+                    "username": "SDL",
+                    "password": "InitialLabPassphrase2026!",
+                },
+            ).status_code == 401
+            assert test_client.post(
+                "/api/v1/auth/login",
+                json={
+                    "username": "SDL",
+                    "password": "LaboratoryPassphrase2026!",
+                },
+            ).status_code == 200
+            assert test_client.get("/api/v1/machines").status_code == 200
+    finally:
+        engine.dispose()
 
 
 def test_campaign_manager_thorlabs_camera_schema_builds_station_step():
@@ -262,7 +346,7 @@ def test_pending_and_blocked_tasks_also_reserve_instrument():
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db)
-        for status in ("waiting_for_station", "pending", "waiting_for_operator", "running", "blocked"):
+        for status in ("waiting_for_station", "dispatch_pending", "dispatching", "pending", "waiting_for_operator", "running", "blocked"):
             db.query(Task).delete()
             _add_reservation_test_task(db, machine.id, "RAMAN", status, f"task-{status}")
             assert not _instrument_is_available(db, "RAMAN", machine.id)
@@ -424,9 +508,8 @@ characterization: []
         instrument.status = "online"
         orchestration._create_next_task(db, experiment)
 
-        assert task.status == "pending"
-        assert len(published) == 1
-        assert published[0][1]["instrument_id"] == "SPUTTERING"
+        assert task.status == "dispatch_pending"
+        assert published == []
     finally:
         db.close()
         engine.dispose()
@@ -771,10 +854,9 @@ def test_import_descriptive_campaign_and_experiment_paths_without_changing_runti
             f"data/{experiment.experiment_id}/"
             f"{experiment.experiment_id}_deposition"
         )
-        assert len(published) == 1
-        instruction_path, instruction = published[0]
-        assert instruction_path.name == f"{task.task_id}.json"
-        assert instruction_path.parent.name == "DEPOSITION-PC"
+        assert task.status == "dispatch_pending"
+        assert published == []
+        instruction = orchestration._instruction_payload(experiment, task)
         assert instruction["experiment_id"] == experiment.experiment_id
         assert instruction["source_experiment_id"] == "EXP_0001"
         assert instruction["campaign_id"] == campaign_id
@@ -1063,13 +1145,11 @@ def test_existing_output_blocks_instruction_until_operator_replaces_it(monkeypat
         assert backup.is_dir()
         assert (backup / "previous_measurement.txt").read_text(encoding="utf-8") == "keep this previous result"
         assert not output.exists()
-        assert task.status == "pending"
+        assert task.status == "dispatch_pending"
         assert task.error is None
         assert experiment.status == "running"
-        assert len(published) == 1
-        instruction_path, instruction = published[0]
-        assert instruction_path.name == f"{task.task_id}.json"
-        assert instruction_path.parent.name == "DEPOSITION-PC"
+        assert published == []
+        instruction = orchestration._instruction_payload(experiment, task)
         assert instruction["destination"] == task.destination
         assert instruction["task_id"] == task.task_id
     finally:
@@ -1225,8 +1305,9 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
             / f"{Path(third_exp.data_path).name}_deposition"
         ).as_posix()
         assert task.destination == expected_destination
-        assert len(published) == 1
-        instruction = published[0][1]
+        assert task.status == "dispatch_pending"
+        assert published == []
+        instruction = orchestration._instruction_payload(third_exp, task)
         assert instruction["destination"] == expected_destination
         assert instruction["parameters"]["output_path"] == expected_destination
         assert instruction["campaign_id"] == campaign_id
@@ -1473,6 +1554,234 @@ def test_station_result_paths_are_mapped_to_task_output_files(monkeypatch, tmp_p
             "data/EXP_1/EXP_1_rgb/EXP_1_rgb.png",
             "data/EXP_1/EXP_1_rgb/EXP_1_rgb_metadata.json",
         ]
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_experiment_id_path_traversal_is_rejected():
+    import pytest
+    from app.services_orchestration import parse_experiment_yaml
+
+    source = """\
+experiment_id: ../outside
+materials: {}
+synthesis:
+  deposition:
+    enabled: true
+    method: sputtering
+  post_processing:
+    enabled: false
+characterization: []
+"""
+    with pytest.raises(ValueError, match="experiment_id must start"):
+        parse_experiment_yaml(source)
+
+
+def test_unconfigured_deposition_method_is_rejected(monkeypatch):
+    import pytest
+    from app import services_orchestration as orchestration
+
+    monkeypatch.setattr(
+        orchestration,
+        "load_config",
+        lambda: {
+            "routes": {"sputtering": "DEPOSITION-PC"},
+            "operations": {"sputtering": "sputtering"},
+        },
+    )
+    source = """\
+experiment_id: EXP_UNCONFIGURED_METHOD
+materials: {}
+synthesis:
+  deposition:
+    enabled: true
+    method: evaporation
+  post_processing:
+    enabled: false
+characterization: []
+"""
+    with pytest.raises(ValueError, match="not fully configured"):
+        orchestration.parse_experiment_yaml(source)
+
+
+def test_repeated_characterization_techniques_get_unique_steps_and_outputs():
+    from app.services_orchestration import parse_experiment_yaml
+
+    source = """\
+experiment_id: EXP_REPEAT_THORCAM
+materials: {}
+synthesis:
+  deposition:
+    enabled: false
+  post_processing:
+    enabled: false
+characterization:
+  - technique: thorlabs_camera
+    enabled: true
+  - technique: thorlabs_camera
+    enabled: true
+"""
+    _, steps = parse_experiment_yaml(source)
+
+    assert [step["step_id"] for step in steps] == [
+        "THORLABS_CAMERA",
+        "THORLABS_CAMERA_02",
+    ]
+    assert [step["experiment_type"] for step in steps] == ["rgb", "rgb_02"]
+
+
+def test_dispatch_reconciles_existing_instruction_without_overwriting(monkeypatch, tmp_path):
+    from sqlalchemy.orm import sessionmaker
+    from app import services_orchestration as orchestration
+    from app.models import Experiment, Machine, Task
+
+    engine, db = _reservation_test_session()
+    test_session_local = sessionmaker(
+        bind=engine, autoflush=False, expire_on_commit=False
+    )
+    monkeypatch.setattr(orchestration, "SessionLocal", test_session_local)
+    monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(orchestration, "INSTRUCTION_DIRECTORY", "instructions")
+    monkeypatch.setattr(orchestration, "STATUS_DIRECTORY", "status")
+
+    try:
+        machine = _add_reservation_test_machine(db, "DEPOSITION-PC")
+        experiment = Experiment(
+            experiment_id="EXP_DISPATCH_RECOVERY",
+            name="Dispatch recovery",
+            status="running",
+            source_yaml="",
+        )
+        db.add(experiment)
+        db.flush()
+        task = Task(
+            task_id="task-stable-dispatch-id",
+            name="Sputtering",
+            status="dispatch_pending",
+            machine_id=machine.id,
+            instrument_id="SPUTTERING",
+            experiment_id=experiment.id,
+        )
+        db.add(task)
+        db.commit()
+
+        instruction_path = (
+            tmp_path / "instructions" / "DEPOSITION-PC" /
+            "task-stable-dispatch-id.json"
+        )
+        instruction_path.parent.mkdir(parents=True, exist_ok=True)
+        original = '{"task_id":"task-stable-dispatch-id","sentinel":"keep"}'
+        instruction_path.write_text(original, encoding="utf-8")
+
+        orchestration._dispatch_pending_instructions()
+
+        db.expire_all()
+        recovered = db.query(Task).filter_by(task_id=task.task_id).one()
+        assert recovered.status == "pending"
+        assert instruction_path.read_text(encoding="utf-8") == original
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_unissued_task_is_cancelled_but_published_task_is_preserved(monkeypatch, tmp_path):
+    from app import services_orchestration as orchestration
+    from app.models import Experiment, Machine, Task
+
+    engine, db = _reservation_test_session()
+    monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(orchestration, "INSTRUCTION_DIRECTORY", "instructions")
+    monkeypatch.setattr(orchestration, "STATUS_DIRECTORY", "status")
+    try:
+        machine = _add_reservation_test_machine(db, "DEPOSITION-PC")
+        experiment = Experiment(
+            experiment_id="EXP_STOP_QUEUE",
+            name="Stop queue",
+            status="stopped",
+            source_yaml="",
+        )
+        db.add(experiment)
+        db.flush()
+
+        queued = Task(
+            task_id="task-not-published",
+            name="Queued task",
+            status="waiting_for_station",
+            machine_id=machine.id,
+            instrument_id="SPUTTERING",
+            experiment_id=experiment.id,
+        )
+        db.add(queued)
+        db.flush()
+        assert orchestration.cancel_unissued_task(
+            db, queued, "test_stop", "Stopped before publication."
+        )
+        assert queued.status == "cancelled"
+
+        dispatching = Task(
+            task_id="task-already-published",
+            name="Published task",
+            status="dispatch_pending",
+            machine_id=machine.id,
+            instrument_id="SPUTTERING",
+            experiment_id=experiment.id,
+        )
+        db.add(dispatching)
+        db.flush()
+        instruction_path = (
+            tmp_path / "instructions" / "DEPOSITION-PC" /
+            "task-already-published.json"
+        )
+        instruction_path.parent.mkdir(parents=True, exist_ok=True)
+        instruction_path.write_text("{}", encoding="utf-8")
+        assert not orchestration.cancel_unissued_task(
+            db, dispatching, "test_stop", "Should remain reserved."
+        )
+        assert dispatching.status == "dispatch_pending"
+
+        dispatch_claimed = Task(
+            task_id="task-dispatch-claimed",
+            name="Dispatch already claimed",
+            status="dispatching",
+            machine_id=machine.id,
+            instrument_id="SPUTTERING",
+            experiment_id=experiment.id,
+        )
+        db.add(dispatch_claimed)
+        db.flush()
+        assert not orchestration.cancel_unissued_task(
+            db, dispatch_claimed, "test_stop", "Dispatch claim already won."
+        )
+        assert dispatch_claimed.status == "dispatching"
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_scheduler_error_is_isolated_to_one_experiment(monkeypatch):
+    from app import services_orchestration as orchestration
+    from app.models import Experiment
+
+    engine, db = _reservation_test_session()
+    try:
+        experiment = Experiment(
+            experiment_id="EXP_BROKEN_STEP",
+            name="Broken step",
+            status="running",
+            source_yaml="",
+        )
+        db.add(experiment)
+        db.flush()
+        monkeypatch.setattr(
+            orchestration,
+            "_create_next_task",
+            lambda _db, _exp: (_ for _ in ()).throw(ValueError("bad experiment")),
+        )
+
+        assert not orchestration._safe_create_next_task(db, experiment)
+        assert experiment.status == "needs_attention"
+        assert experiment.control_command == "scheduler_error"
     finally:
         db.close()
         engine.dispose()

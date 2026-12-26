@@ -39,3 +39,63 @@ def test_stale_heartbeat_is_still_rejected_with_clock_skew_tolerance(monkeypatch
 
     assert orchestration._heartbeat_is_fresh(now - timedelta(seconds=45), now, 45)
     assert not orchestration._heartbeat_is_fresh(now - timedelta(seconds=46), now, 45)
+
+
+
+def test_live_instrument_heartbeat_keeps_shared_machine_online(monkeypatch, tmp_path):
+    import json
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.database.session import Base
+    from app.models import Instrument, Machine
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)()
+    monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(orchestration, "HEARTBEAT_DIRECTORY", "heartbeat")
+
+    try:
+        machine = Machine(
+            machine_id="SULFURIZATION-PC",
+            name="Sulfurization PC",
+            status="offline",
+            is_online=False,
+        )
+        db.add(machine)
+        db.flush()
+        instrument = Instrument(
+            instrument_id="SULFURIZATION",
+            name="Sulfurization",
+            status="offline",
+            is_alive=False,
+            machine_id=machine.id,
+        )
+        db.add(instrument)
+        db.commit()
+
+        heartbeat_path = (
+            tmp_path / "heartbeat" / "instruments" / "SULFURIZATION.json"
+        )
+        heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
+        heartbeat_path.write_text(
+            json.dumps({
+                "machine_id": "SULFURIZATION-PC",
+                "instrument_id": "SULFURIZATION",
+                "state": "ready",
+                "alive": True,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }),
+            encoding="utf-8",
+        )
+
+        orchestration._apply_heartbeat(db)
+
+        assert instrument.is_alive is True
+        assert machine.is_online is True
+        assert machine.status == "online"
+    finally:
+        db.close()
+        engine.dispose()
