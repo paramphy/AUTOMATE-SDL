@@ -485,10 +485,9 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
     previous_runs = _source_campaign_runs(db, source_campaign_id)
     run_number = max((int(c.run_number or 1) for c in previous_runs), default=0) + 1
     run_token = uuid.uuid4().hex[:8]
-    campaign_folder_component = safe_data_folder_name(campaign_name, source_campaign_id)
+    campaign_run_component = safe_data_folder_name(campaign_name, source_campaign_id)
     if run_number > 1:
-        campaign_folder_component = f"{campaign_folder_component}__RUN{run_number}"
-    campaign_data_root = SHARED_ROOT / OUTPUT_DIRECTORY / campaign_folder_component
+        campaign_run_component = f"{campaign_run_component}__RUN{run_number}"
 
     if not previous_runs:
         execution_campaign_id = source_campaign_id
@@ -540,7 +539,10 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
                 )
             used_experiment_folders.add(folder_key)
 
-            fallback_root = campaign_data_root / experiment_folder_component
+            # Keep each experiment directly under data/ because the frozen
+            # NOMAD dashboard discovers experiment manifests at that level.
+            data_folder_component = f"{campaign_run_component}__{experiment_folder_component}"
+            fallback_root = SHARED_ROOT / OUTPUT_DIRECTORY / data_folder_component
             previous_exp = previous_experiments.get(source_id)
             if payload.output_policy == "replace_existing" and previous_exp:
                 data_root = _safe_campaign_data_root(previous_exp.data_path, fallback_root)
