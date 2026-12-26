@@ -376,10 +376,22 @@ def test_import_validation_rejects_a_technique_mapped_to_another_station_instrum
     from app import services_orchestration as orchestration
 
     config = {
-        "routes": {"demo_measurement": "DEMO-PC"},
-        "operations": {"demo_measurement": "demo_measurement"},
-        "technique_instruments": {"demo_measurement": "NOT-REGISTERED"},
-        "stations": {"DEMO-PC": {"instruments": ["DEMO-INSTRUMENT"]}},
+        "routes": {
+            "sputtering": "DEPOSITION-PC",
+            "demo_measurement": "DEMO-PC",
+        },
+        "operations": {
+            "sputtering": "sputtering",
+            "demo_measurement": "demo_measurement",
+        },
+        "technique_instruments": {
+            "sputtering": "SPUTTERING",
+            "demo_measurement": "NOT-REGISTERED",
+        },
+        "stations": {
+            "DEPOSITION-PC": {"instruments": ["SPUTTERING"]},
+            "DEMO-PC": {"instruments": ["DEMO-INSTRUMENT"]},
+        },
         "settings": {"demo_mode_enabled": True},
     }
     monkeypatch.setattr(orchestration, "load_config", lambda: config)
@@ -389,7 +401,8 @@ experiment_id: EXP_BAD_INSTRUMENT_MAPPING
 materials: {}
 synthesis:
   deposition:
-    enabled: false
+    enabled: true
+    method: sputtering
   post_processing:
     enabled: false
 characterization:
