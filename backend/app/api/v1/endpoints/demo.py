@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.core.config import APP_CONFIG, SHARED_ROOT, STATUS_DIRECTORY, HEARTBEAT_DIRECTORY
 from app.models import Campaign, Machine, Instrument, Experiment, Task
-from app.services_orchestration import _atomic_json
+from app.services_orchestration import _atomic_json, OUTPUT_DIRECTORY, safe_data_folder_name
 
 router = APIRouter()
 DEMO_MACHINE = "DEMO-PC"
@@ -130,7 +130,18 @@ def setup_demo(db: Session = Depends(get_db)):
     _publish_demo_heartbeats((DEMO_INSTRUMENT,))
     from app.services_orchestration import parse_experiment_yaml
     doc, _ = parse_experiment_yaml(demo_yaml)
-    exp = Experiment(experiment_id=doc["experiment_id"], name=doc["description"], status="ready", source_yaml=demo_yaml, data_path=f"data/{doc['experiment_id']}", control_command="run", current_step_index=0)
+    demo_folder = (
+        f"{safe_data_folder_name(doc['description'], experiment_id)}__{experiment_id}"
+    )
+    exp = Experiment(
+        experiment_id=doc["experiment_id"],
+        name=doc["description"],
+        status="ready",
+        source_yaml=demo_yaml,
+        data_path=(Path(OUTPUT_DIRECTORY) / demo_folder).as_posix(),
+        control_command="run",
+        current_step_index=0,
+    )
     db.add(exp); db.commit(); db.refresh(exp)
     (SHARED_ROOT / "experiments").mkdir(parents=True, exist_ok=True)
     (SHARED_ROOT / "experiments" / f"{exp.experiment_id}.yaml").write_text(demo_yaml, encoding="utf-8")
@@ -168,8 +179,12 @@ def setup_parallel_demo_campaign(db: Session = Depends(get_db)):
         (3, DEMO_INSTRUMENT_A, "Waiting experiment 3 — reuses instrument A"),
     )
     experiments = []
+    campaign_data_folder = (
+        f"{safe_data_folder_name(campaign.name, campaign_id)}__{campaign_id}"
+    )
     for order, instrument_id, name in slots:
         experiment_id = f"{campaign_id}-EXP-{order:02d}"
+        experiment_folder = safe_data_folder_name(name, experiment_id)
         source_yaml = _parallel_experiment_yaml(campaign_id, experiment_id, instrument_id)
         experiment = Experiment(
             experiment_id=experiment_id,
@@ -178,7 +193,9 @@ def setup_parallel_demo_campaign(db: Session = Depends(get_db)):
             campaign_id=campaign.id,
             campaign_order=order,
             status="queued",
-            data_path=f"data/{experiment_id}",
+            data_path=(
+                Path(OUTPUT_DIRECTORY) / campaign_data_folder / experiment_folder
+            ).as_posix(),
             source_yaml=source_yaml,
             control_command="run",
             current_step_index=0,
