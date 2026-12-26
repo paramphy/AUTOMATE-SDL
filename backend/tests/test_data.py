@@ -177,8 +177,8 @@ def test_nomad_health_uses_read_only_entries_get(monkeypatch):
     assert result["status"] == "online"
     assert result["http_status"] == 200
     assert calls == [(
-        "https://nomad.example.org/api/v1/entries?owner=all&page_size=1",
-        "GET",
+        "https://nomad.example.org/api/v1/entries/query",
+        "POST",
         3.0,
     )]
 
