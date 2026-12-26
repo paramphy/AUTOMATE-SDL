@@ -843,13 +843,9 @@ def retry_experiment(campaign_id: str, experiment_id: str, db: Session = Depends
     ):
         raise HTTPException(409, "No failed task or scheduler error is available to retry.")
 
-    if scheduler_retry:
-        # Keep any retry_step_index set by an earlier failed-task retry. A
-        # scheduler error may occur before that same step is re-created.
-        # When this is a first attempt, None already makes the scheduler use
-        # current_step_index, so no assignment is needed here.
-        pass
-    else:
+    # Scheduler-error retries preserve retry_step_index. For a first attempt it
+    # is already None, so the scheduler naturally uses current_step_index.
+    if not scheduler_retry:
         # A blocked attempt is explicitly abandoned when the operator requests a retry.
         if failed_task.status == "blocked":
             failed_task.status = "cancelled"
