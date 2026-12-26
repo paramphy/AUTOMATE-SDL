@@ -788,6 +788,67 @@ def _campaign_import_test_config():
     }
 
 
+
+
+def test_standalone_import_uses_descriptive_experiment_data_folder(
+    tmp_path, monkeypatch
+):
+    import pytest
+    from fastapi import HTTPException
+
+    from app.api.v1.endpoints import experiments as experiment_api
+    from app.api.v1.endpoints.experiments import ExperimentImport
+    from app.models import Experiment
+
+    engine, db = _reservation_test_session()
+    experiment_name = "Cu-S_SULF_t30m_P5mT_001"
+    source_yaml = f"""\
+schema_version: '2.0'
+experiment_id: EXP_STANDALONE_001
+experiment_name: {experiment_name}
+description: Standalone Cu-S sulfurization test
+materials:
+  elements: [Cu, S]
+  stoichiometry: {{}}
+synthesis:
+  deposition:
+    enabled: false
+  post_processing:
+    enabled: false
+characterization: []
+"""
+    monkeypatch.setattr(experiment_api, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(experiment_api, "OUTPUT_DIRECTORY", "data")
+
+    try:
+        result = experiment_api.import_experiment(ExperimentImport(yaml_text=source_yaml), db)
+        experiment = db.query(Experiment).one()
+        expected_root = tmp_path / "data" / experiment_name
+
+        assert result["name"] == experiment_name
+        assert experiment.name == experiment_name
+        assert Path(experiment.data_path) == expected_root
+
+        duplicate_name_yaml = source_yaml.replace(
+            "EXP_STANDALONE_001", "EXP_STANDALONE_002"
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            experiment_api.import_experiment(
+                ExperimentImport(yaml_text=duplicate_name_yaml), db
+            )
+        assert exc_info.value.status_code == 409
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_safe_data_folder_name_produces_a_portable_single_component():
+    from app.services_orchestration import safe_data_folder_name
+
+    assert safe_data_folder_name("../Cu/S Zn", "EXP_0001") == "_Cu_S_Zn"
+    assert safe_data_folder_name("CON", "EXP_0001") == "_CON"
+
+
 def test_import_descriptive_campaign_and_experiment_paths_without_changing_runtime_ids(
     tmp_path, monkeypatch
 ):
@@ -841,18 +902,20 @@ def test_import_descriptive_campaign_and_experiment_paths_without_changing_runti
         assert Path(experiment.source_path) == (
             folder / "experiments" / experiment_name / "experiment_setup.yaml"
         )
-        assert experiment.data_path.endswith(f"/data/{experiment.experiment_id}")
+        assert experiment.data_path == str(
+            tmp_path / "data" / campaign_name / experiment_name
+        )
         assert experiment.experiment_id.startswith("EXP_0001__")
 
-        # The station task name, instruction filename and output destination
-        # convention remain based on the existing stable runtime identifiers.
+        # Internal IDs remain stable for task identity, while filesystem output
+        # paths use the campaign and experiment names supplied by Campaign Manager.
         experiment.status = "running"
         orchestration._create_next_task(db, experiment)
         task = db.query(Task).one()
         assert task.name == "Deposition (sputtering)"
         assert task.destination == (
-            f"data/{experiment.experiment_id}/"
-            f"{experiment.experiment_id}_deposition"
+            f"data/{campaign_name}/{experiment_name}/"
+            f"{experiment_name}_deposition"
         )
         assert task.status == "dispatch_pending"
         assert published == []
@@ -1240,7 +1303,11 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
             .filter(Experiment.campaign_id == first["id"])
             .one()
         )
+        experiment_name = "Cu-Zn-S_deposition_test"
         first_root = Path(first_exp.data_path)
+        assert first_root == (
+            tmp_path / "data" / campaign_name / experiment_name
+        )
         first_root.mkdir(parents=True)
         first_marker = first_root / "first_run.txt"
         first_marker.write_text("retain first run", encoding="utf-8")
@@ -1255,6 +1322,9 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
             .one()
         )
         second_root = Path(second_exp.data_path)
+        assert second_root == (
+            tmp_path / "data" / f"{campaign_name}__RUN2" / experiment_name
+        )
         second_root.mkdir(parents=True)
         second_marker = second_root / "second_run.txt"
         second_marker.write_text("retain second run until backup", encoding="utf-8")
@@ -1302,7 +1372,7 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
         )
         expected_destination = (
             Path(third_exp.data_path).relative_to(tmp_path)
-            / f"{Path(third_exp.data_path).name}_deposition"
+            / f"{experiment_name}_deposition"
         ).as_posix()
         assert task.destination == expected_destination
         assert task.status == "dispatch_pending"
