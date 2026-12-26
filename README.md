@@ -471,6 +471,8 @@ Interactive API documentation is available at `http://localhost:8000/docs`.
 The main endpoints include:
 
 - `GET /api/v1/health`
+- `GET /api/v1/data/overview?offset=0&limit=25&q=`
+- `GET /api/v1/data/nomad-health`
 - `GET /api/v1/machines`
 - `GET /api/v1/instruments`
 - `GET /api/v1/experiments?offset=0&limit=10`
