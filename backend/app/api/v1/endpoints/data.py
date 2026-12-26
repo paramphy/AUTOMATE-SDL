@@ -1,17 +1,96 @@
-"""Read-only reader for per-experiment NOMAD manifests."""
+"""Read-only readers for NOMAD experiment manifests and server status."""
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
-from pathlib import Path
+from time import perf_counter
 from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 from fastapi import APIRouter, HTTPException
 
-from app.core.config import OUTPUT_DIRECTORY, SHARED_ROOT
+from app.core.config import APP_CONFIG, OUTPUT_DIRECTORY, SHARED_ROOT
 
 router = APIRouter()
 MANIFEST_NAME = "experiment_manifest.json"
+
+_UPLOADED = {"UPLOADED", "SUCCESS", "SUCCESSFUL", "COMPLETED"}
+_IN_PROGRESS = {"CREATED", "UPLOADING", "PROCESSING", "PENDING", "IN_PROGRESS"}
+
+
+def _status(value: Any) -> str:
+    return str(value or "").strip().upper()
+
+
+def _manifest_errors(manifest: dict[str, Any]) -> list[str]:
+    errors = []
+    nomad = manifest.get("nomad")
+    if isinstance(nomad, dict) and nomad.get("upload_error"):
+        errors.append(str(nomad["upload_error"]))
+
+    measurements = manifest.get("measurements")
+    if isinstance(measurements, dict):
+        for name, measurement in measurements.items():
+            if not isinstance(measurement, dict):
+                continue
+            measurement_error = measurement.get("upload_error")
+            if measurement_error:
+                errors.append(f"{name}: {measurement_error}")
+            else:
+                for field in ("upload_status", "archive_status"):
+                    state = _status(measurement.get(field))
+                    if "FAIL" in state or "ERROR" in state:
+                        errors.append(f"{name}: {field} is {state}")
+
+    if isinstance(nomad, dict):
+        for field in ("upload_status", "processing_status"):
+            state = _status(nomad.get(field))
+            if ("FAIL" in state or "ERROR" in state) and not nomad.get("upload_error"):
+                errors.append(f"NOMAD {field} is {state}")
+
+    return errors
+
+
+def _upload_state(record: dict[str, Any]) -> tuple[str, list[str]]:
+    if record["manifest_status"] != "available":
+        return "ERROR", [record["manifest_error"] or "Manifest unavailable."]
+
+    manifest = record["manifest"] or {}
+    nomad = manifest.get("nomad")
+    if not isinstance(nomad, dict):
+        nomad = {}
+    measurements = manifest.get("measurements")
+    if not isinstance(measurements, dict):
+        measurements = {}
+
+    errors = _manifest_errors(manifest)
+    if errors:
+        return "ERROR", errors
+
+    upload_status = _status(nomad.get("upload_status"))
+    processing_status = _status(nomad.get("processing_status"))
+    expected = manifest.get("expected_measurements") or []
+    all_measurements_uploaded = bool(expected) and all(
+        isinstance(measurements.get(name), dict)
+        and measurements[name].get("uploaded") is True
+        for name in expected
+    )
+
+    if upload_status in _UPLOADED or all_measurements_uploaded:
+        return "UPLOADED", []
+
+    upload_id = nomad.get("upload_id")
+    if (
+        upload_id
+        or upload_status in _IN_PROGRESS
+        or processing_status in _IN_PROGRESS
+    ):
+        return "IN_PROGRESS", []
+
+    return "NOT_STARTED", []
 
 
 @router.get("/nomad-manifests")
@@ -58,9 +137,96 @@ def list_nomad_manifests() -> dict[str, Any]:
                     manifest=manifest,
                 )
 
+        record["upload_state"], record["errors"] = _upload_state(record)
         experiments.append(record)
+
+    upload_ids_in_progress = sum(
+        isinstance((record.get("manifest") or {}).get("nomad"), dict)
+        and bool((record["manifest"].get("nomad") or {}).get("upload_id"))
+        and record["upload_state"] == "IN_PROGRESS"
+        for record in experiments
+    )
 
     return {
         "data_directory": str(data_directory),
+        "summary": {
+            "total": len(experiments),
+            "uploaded": sum(item["upload_state"] == "UPLOADED" for item in experiments),
+            "in_progress": sum(item["upload_state"] == "IN_PROGRESS" for item in experiments),
+            "upload_ids_in_progress": upload_ids_in_progress,
+            "errors": sum(item["upload_state"] == "ERROR" for item in experiments),
+        },
         "experiments": experiments,
+    }
+
+
+@router.get("/nomad-health")
+def nomad_server_health() -> dict[str, Any]:
+    """Probe the configured NOMAD /info endpoint without credentials or mutations."""
+    settings = APP_CONFIG.get("nomad") or {}
+    base_url = str(settings.get("base_url") or "").strip().rstrip("/")
+    checked_at = datetime.now(timezone.utc).isoformat()
+
+    if not base_url:
+        return {
+            "server_alive": None,
+            "status": "not_configured",
+            "message": "Set nomad.base_url in orchestration_config.yaml.",
+            "base_url": None,
+            "http_status": None,
+            "latency_ms": None,
+            "checked_at": checked_at,
+        }
+
+    parsed = urlparse(base_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.query or parsed.fragment:
+        return {
+            "server_alive": None,
+            "status": "invalid_configuration",
+            "message": "nomad.base_url must be a valid HTTP(S) API base URL.",
+            "base_url": base_url,
+            "http_status": None,
+            "latency_ms": None,
+            "checked_at": checked_at,
+        }
+
+    timeout = max(1.0, min(float(settings.get("timeout_seconds", 3)), 10.0))
+    info_url = f"{base_url}/info"
+    request = Request(info_url, headers={"Accept": "application/json"}, method="GET")
+    started = perf_counter()
+
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            http_status = int(response.status)
+        alive = True
+        status = "online" if 200 <= http_status < 300 else "http_error"
+        message = (
+            "NOMAD responded successfully."
+            if status == "online"
+            else f"NOMAD responded with HTTP {http_status}."
+        )
+    except HTTPError as error:
+        alive = True
+        http_status = int(error.code)
+        status = "authentication_required" if http_status in {401, 403} else "http_error"
+        message = (
+            "NOMAD is reachable, but /info requires authentication."
+            if status == "authentication_required"
+            else f"NOMAD responded with HTTP {http_status}."
+        )
+    except (URLError, TimeoutError, OSError) as error:
+        alive = False
+        http_status = None
+        status = "offline"
+        reason = getattr(error, "reason", None)
+        message = f"Could not connect to NOMAD: {str(reason or error)[:200]}"
+
+    return {
+        "server_alive": alive,
+        "status": status,
+        "message": message,
+        "base_url": base_url,
+        "http_status": http_status,
+        "latency_ms": round((perf_counter() - started) * 1000, 1),
+        "checked_at": checked_at,
     }
