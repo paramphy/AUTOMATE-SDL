@@ -457,6 +457,12 @@ characterization: []
         db.add(experiment)
         db.flush()
 
+        # An empty folder from a previous failed capture must not block retry.
+        empty_output = orchestration._destination_path(
+            orchestration._task_output_destination(experiment, "deposition")
+        )
+        empty_output.mkdir(parents=True, exist_ok=True)
+
         orchestration._create_next_task(db, experiment)
         task = db.query(Task).filter_by(experiment_id=experiment.id).one()
         assert task.status == "waiting_for_station"
@@ -1418,6 +1424,47 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
             .count()
             == 2
         )
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_station_result_paths_are_mapped_to_task_output_files(monkeypatch, tmp_path):
+    import json
+    from app import services_orchestration as orchestration
+    from app.models import Task
+
+    engine, db = _reservation_test_session()
+    try:
+        task = Task(
+            task_id="task-result-paths",
+            name="ThorCam capture",
+            status="pending",
+            operation="camera.capture",
+        )
+        db.add(task)
+        db.flush()
+
+        status_file = tmp_path / "task-result-paths.json"
+        status_file.write_text(
+            json.dumps({
+                "task_id": "task-result-paths",
+                "status": "completed",
+                "result": {
+                    "image_path": "data/EXP_1/EXP_1_rgb/EXP_1_rgb.png",
+                    "metadata_path": "data/EXP_1/EXP_1_rgb/EXP_1_rgb_metadata.json",
+                },
+            }),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(orchestration, "_status_file", lambda _: status_file)
+
+        assert orchestration._sync_task_status(db, task)
+        assert task.status == "completed"
+        assert task.output_files == [
+            "data/EXP_1/EXP_1_rgb/EXP_1_rgb.png",
+            "data/EXP_1/EXP_1_rgb/EXP_1_rgb_metadata.json",
+        ]
     finally:
         db.close()
         engine.dispose()
