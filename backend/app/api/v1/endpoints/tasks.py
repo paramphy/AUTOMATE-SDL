@@ -128,6 +128,11 @@ def mark_task_failed(
             "Only pending, waiting_for_operator, or running tasks can be manually failed "
             f"(current status: {task.status}).",
         )
+    if isinstance(task.error, str) and task.error.startswith("OUTPUT_CONFLICT:"):
+        raise HTTPException(
+            409,
+            "This is an output-directory decision, not a stranded station task. Resolve the output conflict instead.",
+        )
     if not task.instrument_id:
         raise HTTPException(
             409,
@@ -183,6 +188,31 @@ def mark_task_failed(
             503,
             f"Could not safely quarantine the unclaimed instruction: {exc}",
         )
+
+    # Close the claim race: a station publishes current_task_id before its
+    # atomic instruction rename. Re-read after quarantining the inbox file so
+    # a claim that began just after the first heartbeat read cannot be missed.
+    latest_heartbeat = _heartbeat_payload(task.instrument_id)
+    latest_heartbeat_time = _parse_dt(
+        (latest_heartbeat or {}).get("updated_at")
+        or (latest_heartbeat or {}).get("timestamp")
+        or (latest_heartbeat or {}).get("last_seen")
+    )
+    if latest_heartbeat_time and _heartbeat_is_fresh(
+        latest_heartbeat_time, utcnow(), HEARTBEAT_STALE_SECONDS
+    ):
+        if latest_heartbeat is None or "current_task_id" not in latest_heartbeat:
+            _restore_quarantined_instruction(quarantined, task)
+            raise HTTPException(
+                409,
+                "The station heartbeat no longer exposes task identity. Update the station agent before recovery.",
+            )
+        if latest_heartbeat.get("current_task_id") == task.task_id:
+            _restore_quarantined_instruction(quarantined, task)
+            raise HTTPException(
+                409,
+                "The station claimed or is still handling this task. Do not release its reservation.",
+            )
 
     error_message = (
         f"Manually marked failed after instrument inspection: {payload.note.strip()}"
