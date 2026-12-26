@@ -542,8 +542,9 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
                         "Previous campaign experiments do not share one campaign data folder; "
                         "refusing to guess which directory should be reused.",
                     )
-                campaign_data_root = previous_parents.pop()
                 previous_is_nested = True
+                if payload.output_policy == "replace_existing":
+                    campaign_data_root = previous_parents.pop()
             elif not all(depth == 1 for depth in relative_depths):
                 raise HTTPException(
                     422,
