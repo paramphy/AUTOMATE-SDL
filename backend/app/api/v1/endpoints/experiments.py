@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
@@ -11,6 +13,8 @@ from app.services_orchestration import (
     validate_step_instruments,
     resolve_output_conflict,
     SHARED_ROOT,
+    OUTPUT_DIRECTORY,
+    safe_data_folder_name,
     utcnow,
     cancel_unissued_task,
 )
@@ -68,10 +72,28 @@ def import_experiment(payload: ExperimentImport, db: Session = Depends(get_db)):
     experiment_id = str(doc["experiment_id"])
     if db.query(Experiment).filter_by(experiment_id=experiment_id).first():
         raise HTTPException(409, f"Experiment {experiment_id} already exists.")
+
+    experiment_name = str(
+        doc.get("experiment_name") or doc.get("name") or doc.get("description") or experiment_id
+    ).strip()
+    data_folder_name = safe_data_folder_name(experiment_name, experiment_id)
+    data_root = Path(SHARED_ROOT) / OUTPUT_DIRECTORY / "standalone" / data_folder_name
+    existing_path = db.query(Experiment).filter_by(data_path=str(data_root)).first()
+    if data_root.exists() or existing_path:
+        raise HTTPException(
+            409,
+            f"Experiment data folder already exists: {data_root}. "
+            "Archive it or use a unique experiment name before importing.",
+        )
+
     exp = Experiment(
-        experiment_id=experiment_id, name=str(doc.get("description") or experiment_id),
-        status="ready", source_yaml=payload.yaml_text,
-        data_path=str(SHARED_ROOT / "data" / experiment_id), control_command="run", current_step_index=0
+        experiment_id=experiment_id,
+        name=experiment_name,
+        status="ready",
+        source_yaml=payload.yaml_text,
+        data_path=str(data_root),
+        control_command="run",
+        current_step_index=0,
     )
     db.add(exp)
     db.commit()

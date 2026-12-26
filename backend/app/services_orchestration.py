@@ -312,9 +312,42 @@ def output_conflict_message(task: Task | None) -> str | None:
     return str(task.error)[len(OUTPUT_CONFLICT_PREFIX):].strip()
 
 
+_WINDOWS_RESERVED_DATA_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{index}" for index in range(1, 10)),
+    *(f"LPT{index}" for index in range(1, 10)),
+}
+
+
+def safe_data_folder_name(value: str | None, fallback: str) -> str:
+    """Convert a descriptive name into one safe, portable folder component.
+
+    Spaces become underscores and Windows-invalid path characters are replaced.
+    Leading/trailing dots and spaces are removed, and reserved Windows device
+    names are prefixed so the same folder layout works on laboratory SMB shares.
+    """
+    raw = str(value or "").strip() or str(fallback or "").strip()
+    component = re.sub(r"\s+", "_", raw)
+    component = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", component)
+    component = re.sub(r"_+", "_", component).lstrip(".").rstrip(" .")
+    component = component[:120].rstrip(" .")
+    if not component or component in {".", ".."}:
+        raw_fallback = re.sub(r"[^A-Za-z0-9_-]+", "_", str(fallback or "experiment"))
+        component = raw_fallback[:120].strip(" ._") or "experiment"
+    if component.split(".", 1)[0].upper() in _WINDOWS_RESERVED_DATA_NAMES:
+        component = f"_{component}"
+    return component
+
+
 def _experiment_data_root(exp: Experiment) -> Path:
     """Resolve the experiment's configured output root inside shared storage."""
-    configured = Path(exp.data_path) if exp.data_path else Path(OUTPUT_DIRECTORY) / exp.experiment_id
+    # Preserve the original fallback for older database records without data_path.
+    # New imports always persist an explicit standalone or campaign-nested path.
+    configured = (
+        Path(exp.data_path)
+        if exp.data_path
+        else Path(OUTPUT_DIRECTORY) / exp.experiment_id
+    )
     if not configured.is_absolute():
         configured = SHARED_ROOT / configured
     root = Path(SHARED_ROOT).resolve()
@@ -325,14 +358,30 @@ def _experiment_data_root(exp: Experiment) -> Path:
 
 
 def _task_output_destination(exp: Experiment, experiment_type: str) -> str:
-    """Build the legacy station output layout under this run's selected data root.
+    """Build the technique output path under the experiment's data root.
 
-    A re-import may deliberately reuse a previous experiment's data root while
-    retaining a new runtime experiment ID. The destination is therefore based
-    on data_path, not on the new runtime ID.
+    New layout:
+        data/<campaign>/<experiment>/<technique>/
+        data/standalone/<experiment>/<technique>/
+
+    Existing records with the historical flat data/<experiment>/ root retain
+    their previous <experiment-folder>_<technique> destination convention.
     """
     data_root = _experiment_data_root(exp)
-    relative_root = data_root.relative_to(Path(SHARED_ROOT).resolve())
+    shared_root = Path(SHARED_ROOT).resolve()
+    relative_root = data_root.relative_to(shared_root)
+    output_root = (Path(SHARED_ROOT) / OUTPUT_DIRECTORY).resolve()
+    try:
+        experiment_depth = len(data_root.relative_to(output_root).parts)
+    except ValueError:
+        experiment_depth = 1
+
+    if experiment_depth >= 2:
+        technique_component = safe_data_folder_name(experiment_type, "measurement")
+        return (relative_root / technique_component).as_posix()
+
+    # Backward compatibility for pre-existing flat records. Do not rename or
+    # redirect outputs for experiments already present in the database.
     return (relative_root / f"{data_root.name}_{experiment_type}").as_posix()
 
 

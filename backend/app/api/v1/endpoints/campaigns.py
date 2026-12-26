@@ -20,6 +20,7 @@ from app.services_orchestration import (
     output_conflict_message,
     parse_experiment_yaml,
     validate_step_instruments,
+    safe_data_folder_name,
     resolve_output_conflict,
     cancel_unissued_task,
     utcnow,
@@ -484,6 +485,10 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
     previous_runs = _source_campaign_runs(db, source_campaign_id)
     run_number = max((int(c.run_number or 1) for c in previous_runs), default=0) + 1
     run_token = uuid.uuid4().hex[:8]
+    campaign_run_component = safe_data_folder_name(campaign_name, source_campaign_id)
+    if run_number > 1:
+        campaign_run_component = f"{campaign_run_component}__RUN{run_number}"
+
     if not previous_runs:
         execution_campaign_id = source_campaign_id
     else:
@@ -491,16 +496,70 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
     if db.query(Campaign).filter_by(campaign_id=execution_campaign_id).first():
         raise HTTPException(409, "Could not allocate a unique campaign execution ID. Refresh and try again.")
 
-    # Reusing old output folders is only safe after all older station tasks have
-    # reached terminal states. A stopped workflow may still have work running locally.
-    previous_experiments: dict[str, Experiment] = {}
+    # A campaign run owns one directory; experiments are child directories.
+    # Existing flat roots from earlier versions are handled as a migration case.
+    output_root = _safe_campaign_data_root(
+        None, Path(SHARED_ROOT) / OUTPUT_DIRECTORY
+    )
+    campaign_data_root = _safe_campaign_data_root(
+        None, output_root / campaign_run_component
+    )
+    previous_data_roots: list[Path] = []
+    previous_is_nested = False
     if previous_runs:
         latest_run = previous_runs[-1]
-        previous_experiments = {
-            (exp.source_experiment_id or exp.experiment_id): exp
-            for exp in db.query(Experiment).filter(Experiment.campaign_id == latest_run.id).all()
-        }
+        prior_experiments = (
+            db.query(Experiment)
+            .filter(Experiment.campaign_id == latest_run.id)
+            .all()
+        )
+        for prior_exp in prior_experiments:
+            if not prior_exp.data_path:
+                continue
+            prior_root = _safe_campaign_data_root(
+                prior_exp.data_path, campaign_data_root
+            )
+            try:
+                prior_root.relative_to(output_root)
+            except ValueError as exc:
+                raise HTTPException(
+                    422,
+                    f"Previous experiment data path is outside the configured data directory: {prior_root}",
+                ) from exc
+            previous_data_roots.append(prior_root)
 
+        previous_data_roots = list(dict.fromkeys(previous_data_roots))
+        if previous_data_roots:
+            relative_depths = [
+                len(prior_root.relative_to(output_root).parts)
+                for prior_root in previous_data_roots
+            ]
+            if all(depth == 2 for depth in relative_depths):
+                previous_parents = {prior_root.parent for prior_root in previous_data_roots}
+                if len(previous_parents) != 1:
+                    raise HTTPException(
+                        422,
+                        "Previous campaign experiments do not share one campaign data folder; "
+                        "refusing to guess which directory should be reused.",
+                    )
+                previous_is_nested = True
+                if payload.output_policy == "replace_existing":
+                    campaign_data_root = previous_parents.pop()
+            elif not all(depth == 1 for depth in relative_depths):
+                raise HTTPException(
+                    422,
+                    "Previous campaign data uses an unsupported mixed folder layout; "
+                    "archive or reconcile those paths before re-importing.",
+                )
+
+    reuse_existing_campaign_root = bool(
+        payload.output_policy == "replace_existing"
+        and previous_runs
+        and previous_is_nested
+    )
+
+    # Reusing old output folders is only safe after all older station tasks have
+    # reached terminal states. A stopped workflow may still have work running locally.
     if payload.output_policy == "replace_existing" and previous_runs:
         active_task = (
             db.query(Task)
@@ -520,16 +579,33 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
 
     prepared_with_roots = []
     backup_moves: list[tuple[Path, Path]] = []
+    used_experiment_folders: set[str] = set()
     try:
+        # A fresh campaign run must never adopt an unrelated folder that happens
+        # to have the same sanitized name. A nested replace reuses the latest
+        # campaign folder only because it is backed up in full below.
+        if not reuse_existing_campaign_root and campaign_data_root.exists():
+            raise FileExistsError(
+                f"Campaign data folder already exists and will not be overwritten: {campaign_data_root}. "
+                "Archive it or choose a different campaign name."
+            )
+
         for source_id, experiment_name, source_yaml, order, source_path in prepared:
             runtime_suffix = hashlib.sha256(execution_campaign_id.encode("utf-8")).hexdigest()[:12]
             runtime_id = f"{source_id}__{runtime_suffix}"
-            fallback_root = SHARED_ROOT / OUTPUT_DIRECTORY / runtime_id
-            previous_exp = previous_experiments.get(source_id)
-            if payload.output_policy == "replace_existing" and previous_exp:
-                data_root = _safe_campaign_data_root(previous_exp.data_path, fallback_root)
-            else:
-                data_root = _safe_campaign_data_root(None, fallback_root)
+            experiment_folder_component = safe_data_folder_name(experiment_name, source_id)
+            folder_key = experiment_folder_component.casefold()
+            if folder_key in used_experiment_folders:
+                raise ValueError(
+                    "Two experiments resolve to the same data-folder name after sanitization: "
+                    f"{experiment_folder_component!r}. Give each experiment a unique experiment_name."
+                )
+            used_experiment_folders.add(folder_key)
+
+            # Campaign -> experiment -> technique. The technique directory is
+            # created later by the station, beneath this experiment root.
+            fallback_root = campaign_data_root / experiment_folder_component
+            data_root = _safe_campaign_data_root(None, fallback_root)
             prepared_with_roots.append(
                 (runtime_id, source_id, experiment_name, source_yaml, order, source_path, data_root)
             )
@@ -545,20 +621,31 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
             )
 
         if payload.output_policy == "replace_existing" and previous_runs:
+            if reuse_existing_campaign_root:
+                # Preserve the complete campaign run (all experiment folders)
+                # as one sibling backup before reusing its original location.
+                roots_to_backup = [campaign_data_root]
+            else:
+                # Legacy versions stored each experiment directly below data/.
+                # Back up those old roots individually while creating the new
+                # nested campaign layout alongside them.
+                roots_to_backup = previous_data_roots
+
             seen_roots = set()
-            for item in prepared_with_roots:
-                data_root = item[-1]
-                key = str(data_root)
+            for old_root in roots_to_backup:
+                key = str(old_root)
                 if key in seen_roots:
                     continue
                 seen_roots.add(key)
-                if data_root.exists():
-                    backup_root = data_root.with_name(
-                        f"{data_root.name}.backup-run{run_number}-{run_token}"
+                if old_root.exists():
+                    backup_root = old_root.with_name(
+                        f"{old_root.name}.backup-run{run_number}-{run_token}"
                     )
                     if backup_root.exists():
                         raise FileExistsError(f"Backup destination already exists: {backup_root}")
-                    backup_moves.append((data_root, backup_root))
+                    backup_moves.append((old_root, backup_root))
+    except FileExistsError as exc:
+        raise HTTPException(409, str(exc))
     except Exception as exc:
         raise HTTPException(422, f"Campaign output configuration failed: {exc}")
 
