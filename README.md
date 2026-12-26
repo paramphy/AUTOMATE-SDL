@@ -305,13 +305,25 @@ Orchestration/
 │   └── instruments/
 │       └── <INSTRUMENT_ID>.json
 └── data/
-    └── <EXPERIMENT_ID>/
-        └── <EXPERIMENT_ID>_<TECHNIQUE>/
+    └── <RUNTIME_EXPERIMENT_ID>/
+        ├── progress.yaml
+        └── <RUNTIME_EXPERIMENT_ID>_<TECHNIQUE>/
 ```
 
 The orchestrator publishes task instruction JSON files under `instructions/<MACHINE_ID>/`. Station agents read their own instruction folder and publish task status JSON files under `status/<MACHINE_ID>/`.
 
 Station agents do not connect to the Control Center database or API. The shared-folder protocol is their communication channel.
+
+Each experiment data root also contains an orchestrator-managed `progress.yaml`. It preserves the source experiment setup fields and adds a `progress` section containing:
+
+- Source and runtime experiment identifiers, plus source campaign ID, execution campaign ID and run number when campaign-managed.
+- Overall experiment state (`queued`, `running`, `paused`, `needs_attention`, `completed`, `stopped`, and so on).
+- Ordered workflow steps with their current state, attempt history, task IDs, instrument/station identity, output destinations and reported output files.
+- Completion counts, percentage, current step and lifecycle timestamps.
+
+The orchestrator refreshes this snapshot after each monitoring cycle and only rewrites it when tracked information changes. Updates use a temporary file followed by an atomic replacement, so readers should not see a partially written YAML document. Do not edit `progress.yaml` manually; it is generated from the imported experiment YAML and the orchestrator's task records.
+
+**Stop semantics are preserved:** a stopped experiment is marked `stopped`, but a station task already issued may continue running locally. The snapshot reports that task's actual status and sets `station_tasks_may_continue_after_stop` accordingly. A stopped experiment can later be reopened without losing its task history.
 
 ### Heartbeat files
 
