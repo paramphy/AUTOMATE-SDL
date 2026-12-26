@@ -204,6 +204,14 @@ def _progress_iso(value):
     return value.isoformat() if value else None
 
 
+def _progress_datetime_key(value):
+    """Return a comparable timestamp for naive or timezone-aware datetimes."""
+    if value is None:
+        return float("-inf")
+    normalized = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return normalized.timestamp()
+
+
 def _progress_task_state(status: str) -> str:
     """Translate station task states into readable progress states."""
     if status == "running":
@@ -304,7 +312,7 @@ def write_experiment_progress(db: Session, exp: Experiment) -> Path:
             task.created_at for task in started_tasks if task.created_at
         ]
     started_at = (
-        min(started_at_values).isoformat()
+        min(started_at_values, key=_progress_datetime_key).isoformat()
         if started_at_values
         else previous_progress.get("started_at")
     )
@@ -312,7 +320,7 @@ def write_experiment_progress(db: Session, exp: Experiment) -> Path:
 
     completed_task_times = [task.completed_at for task in tasks if task.completed_at]
     done_at = (
-        max(completed_task_times).isoformat()
+        max(completed_task_times, key=_progress_datetime_key).isoformat()
         if exp.status == "completed" and completed_task_times
         else (
             previous_progress.get("done_at")
@@ -341,7 +349,7 @@ def write_experiment_progress(db: Session, exp: Experiment) -> Path:
                 task.created_at for task in step_started_tasks if task.created_at
             ]
         step_started_at = (
-            min(step_started_values).isoformat()
+            min(step_started_values, key=_progress_datetime_key).isoformat()
             if step_started_values
             else None
         )
