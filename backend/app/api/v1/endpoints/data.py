@@ -225,6 +225,7 @@ def nomad_health_check():
             status = "unhealthy"
             message = f"NOMAD API returned HTTP {http_status}."
     except (URLError, TimeoutError, OSError) as error:
+        http_status = None
         latency_ms = round((perf_counter() - started) * 1000, 1)
         reason = getattr(error, "reason", None)
         detail = str(reason or error).strip()
