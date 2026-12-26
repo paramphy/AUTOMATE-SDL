@@ -1,80 +1,186 @@
 # AUTOMATE SDL
 
-**Version 0.5.0**
+**Version:** 0.5.0  
+**Status:** Feature-frozen; focus is on installation, verification, and stability.
 
-AUTOMATE SDL combines the Campaign Manager integration, Control Center dashboard, instrument-aware campaign scheduling, and independently deployed station agents. The Control Center and orchestrator use SQLite and a shared-folder instruction/status protocol; station agents do not connect to the backend API or database.
+AUTOMATE SDL is a campaign execution and laboratory orchestration system. It connects the Campaign Manager workflow to a Control Center, coordinates instrument tasks, and monitors independently deployed station agents.
 
-The application is configured through `backend/config/orchestration_config.yaml`. No environment variables are required for normal setup.
+The repository contains:
 
-## Campaign import and execution (v0.5.0)
+- **Control Center:** React + TypeScript frontend and FastAPI backend with a local SQLite database.
+- **Orchestrator:** Runs with the backend and coordinates campaign/experiment workflows.
+- **Station agents:** Independent software deployed on instrument computers.
+- **Shared-folder protocol:** The Control Center/orchestrator and station agents exchange task instructions, status files, and heartbeat files through a shared folder. Station agents do not connect directly to the Control Center API or SQLite database.
 
-Campaign Manager generates one campaign folder containing a master definition, a generation manifest, and one `experiment_setup.yaml` for every generated experiment. Set `paths.campaigns_root` to the parent folder used by Campaign Manager. The default configuration points to the laboratory's `SDL Plans` share.
-
-Expected layout:
-
-```text
-SDL Plans/
-└── <CAMPAIGN_ID>/
-    ├── campaign_master.yaml
-    ├── experiment_setup.yaml
-    └── experiments/
-        ├── generation_manifest.yaml
-        ├── EXP_0001/experiment_setup.yaml
-        ├── EXP_0002/experiment_setup.yaml
-        └── ...
-```
-
-Open **Campaigns** in AUTOMATE SDL, select any valid folder from the campaign-folder dropdown, and choose **Import / re-import**. Previously imported folders remain selectable. Every import creates a new execution record with a distinct campaign run ID; the original Campaign Manager campaign ID is retained as `source_campaign_id`, and the run number is displayed in the Control Center. The backend reads the campaign master and imports every experiment listed in `experiments/generation_manifest.yaml`, in manifest order. It validates the referenced setup files and their IDs before saving any campaign records. Import does not regenerate experiments or modify the Campaign Manager files.\n\nFor every import, select an **Experimental data handling** policy:\n\n- **Create a new data folder**: allocate new campaign-scoped runtime experiment IDs and new output roots. Previous run data remains untouched.\n- **Reuse latest data folder**: allocate new runtime IDs but reuse the latest run's experiment data roots. Before reuse, each existing experiment data root is moved to a sibling backup named with the new run number and a unique token. No previous files are deleted. This option is refused while any previous run still has a pending, operator-waiting, running, or blocked station task.\n\nThe first import keeps the source campaign ID as its execution campaign ID for compatibility. Subsequent imports get distinct execution campaign IDs, while station instructions keep the original source campaign ID and include a separate `campaign_run_id`.
-
-Campaigns are the unit of submission; experiments are the unit of execution; instrument tasks are the unit of station work. Steps within each experiment run sequentially. Different experiments in a campaign may progress concurrently when their next tasks require available, independently reserved instruments. A failed, blocked, or cancelled task pauses further campaign scheduling and requires an operator decision. The dashboard shows campaign-level status and progress together with instrument health. Experiment-specific workflow details remain on the Campaigns and Experiments pages.
-
-If a station reports a failed, blocked, or cancelled task, campaign progression stops and the campaign is marked as needing attention. The failed experiment and error details are shown on the Campaigns page. The operator can:
-
-- **Retry experiment**: issue a new task attempt for the failed workflow step. The original failed task remains in task history.
-- **Skip experiment**: mark the failed experiment as skipped and proceed to the next manifest entry.
-- **Stop campaign**: stop issuing new tasks for the campaign. Already-issued station tasks are not remotely interrupted.
-
-Pause prevents new task issuance but does not interrupt tasks already issued to stations. The orchestrator continues monitoring their status while paused; a failure is still surfaced to the dashboard. Resume continues the queue. **Stop** preserves progress and task history and does not remotely interrupt already-issued station tasks. A stopped campaign can be restarted from the saved progress using **Restart campaign**; the Control Center reopens it and resumes only when no unresolved task failure requires operator attention. Restart does not recreate already-issued active tasks.
-
-The **Experiments** tab shows 10 records per page initially. Pagination changes only the displayed records; all imported experiments remain in SQLite and in the campaign queue.
-
-Campaign Manager experiment identifiers such as `EXP_0001` can repeat across campaigns. AUTOMATE SDL keeps the source identifier for display and uses a campaign-scoped runtime identifier internally to avoid database and task collisions. This runtime identifier is used in the shared data path.
-
-## 1. Configure the application
-
-Open:
+The main configuration file is:
 
 `backend/config/orchestration_config.yaml`
 
-Set the shared folder as mounted on the Control Center PC:
+The configuration is loaded when the backend starts. Restart the backend after changing it.
+
+## Contents
+
+1. [Architecture and operating rules](#1-architecture-and-operating-rules)
+2. [Fresh installation](#2-fresh-installation)
+3. [Configuration](#3-configuration)
+4. [Start the application](#4-start-the-application)
+5. [Fresh installation versus upgrade](#5-fresh-installation-versus-upgrade)
+6. [Shared-folder layout](#6-shared-folder-layout)
+7. [Campaign import and execution](#7-campaign-import-and-execution)
+8. [Demo simulator](#8-demo-simulator)
+9. [Control Center pages](#9-control-center-pages)
+10. [API endpoints](#10-api-endpoints)
+11. [Operational checks and troubleshooting](#11-operational-checks-and-troubleshooting)
+
+---
+
+## 1. Architecture and operating rules
+
+### Execution model
+
+- A **campaign** is the unit of submission and scheduling.
+- An **experiment** is the unit of workflow execution.
+- An **instrument task** is the unit of work sent to a station agent.
+- Steps within one experiment execute sequentially.
+- Different experiments in a campaign may run concurrently when their next steps require different, available instruments.
+- An instrument is reserved while its task is pending, awaiting operator confirmation, running, or blocked. A terminal task releases the reservation.
+
+### Control semantics
+
+These controls affect workflow orchestration. They do not remotely interrupt an operation already running on an instrument.
+
+| Control | Orchestrator behaviour |
+|---|---|
+| Campaign/experiment Pause | Stops issuing new tasks. Already-issued tasks continue to be monitored and may finish. |
+| Campaign Resume | Allows the campaign queue to continue. |
+| Campaign Stop | Stops issuing further campaign tasks and preserves progress/history. Already-issued station tasks may continue. |
+| Campaign Restart | Reopens a stopped campaign and resumes it only when the saved state permits. |
+| Standalone experiment Abort | Permanently terminates that experiment workflow and prevents further task issuance. |
+| Station-level pause/abort | Performed locally at the instrument station. |
+
+A failed, blocked, or cancelled task requires operator attention. Campaign progression pauses according to the configured failure policy.
+
+---
+
+## 2. Fresh installation
+
+These instructions create a clean Control Center installation with a new local SQLite database. They do not erase the existing shared storage or Campaign Manager source folders.
+
+### 2.1 Before installing
+
+On the existing installation:
+
+1. Stop the backend and frontend.
+2. Back up `backend/config/orchestration_config.yaml`.
+3. Back up `backend/data/sdl_control.db`, if it exists.
+4. Keep the existing shared runtime folder and its contents. Do not delete instruction/status files or experiment outputs as part of a software reinstall.
+
+The SQLite database contains Control Center records such as campaigns, experiments, tasks, and their history. The shared folder contains station protocol files and experimental outputs. They are separate.
+
+### 2.2 Clone the repository
+
+Open PowerShell on the new Control Center computer:
+
+```powershell
+cd C:\LabSoftware
+git clone https://github.com/paramphy/AUTOMATE-SDL.git
+cd AUTOMATE-SDL
+git checkout main
+git pull origin main
+```
+
+Use a different installation directory if appropriate for the laboratory computer.
+
+### 2.3 Configure the installation
+
+Before starting the backend, open:
+
+`backend/config/orchestration_config.yaml`
+
+Set `shared_root` to the shared folder used by the station agents, and `campaigns_root` to the parent folder containing Campaign Manager campaign folders.
+
+The default configuration uses these paths:
 
 ```yaml
 paths:
   data_directory: data
   database: data/sdl_control.db
-  shared_root: "Z:/SDL-SHARED"
+  shared_root: '\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration'
+  campaigns_root: '\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\SDL Plans'
 ```
 
-Use a UNC path if preferred, for example:
+For a real laboratory installation, set:
 
 ```yaml
-shared_root: "\\\\LAB-SERVER\\SDL-SHARED"
+settings:
+  heartbeat_stale_seconds: 45
+  monitor_interval_seconds: 2
+  demo_mode_enabled: false
 ```
 
-Local relative paths such as `data/sdl_control.db` are resolved relative to the `backend/` directory. Shared subdirectories are resolved relative to `shared_root`.
+Keep the existing `stations`, `routes`, and `operations` sections unless the actual laboratory station configuration needs to change.
 
-The same file contains:
-- `paths`: local database/data paths and shared-folder directory names.
-- `settings`: heartbeat staleness threshold and monitoring interval.
-- `stations`: registered station IDs and their instruments.
-- `routes`: mapping from experiment YAML techniques to station IDs.
-- `operations`: mapping from experiment techniques to exact station operation names.
+**Important:**
 
-Edit this file to add or rename stations, instruments, routes, or operation names. Restart the backend after changing configuration; the configuration is loaded at application startup.
+- `campaigns_root` is the Campaign Manager source location. AUTOMATE SDL reads campaign definitions from here; importing a campaign does not regenerate or modify its source files.
+- `shared_root` is the runtime communication and data location used by the Control Center/orchestrator and station agents. All participating computers must use the same shared root.
+- Do not point the Control Center at a new shared root unless the station agents are also configured to use it.
+- `demo_mode_enabled: false` disables the demo simulator endpoints and the orchestrator's synthetic demo heartbeat refresh. Demo-specific station entries still appear in the station registry if they remain in the `stations` configuration.
 
-## 2. Default station routing
+### 2.4 Install the backend
 
-| Experiment operation | Station |
+```powershell
+cd C:\LabSoftware\AUTOMATE-SDL\backend
+
+py -m venv .venv
+.\\.venv\\Scripts\\Activate.ps1
+
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+
+python -m app.seed
+```
+
+The seed script creates the default physical station and instrument records when they are missing. It does not clear existing database records.
+
+The backend also applies its schema compatibility updates automatically when it starts.
+
+### 2.5 Install the frontend
+
+Open a second PowerShell window:
+
+```powershell
+cd C:\LabSoftware\AUTOMATE-SDL\frontend
+
+npm install
+npm run build
+```
+
+The build command checks TypeScript and creates the production frontend bundle in `frontend/dist/`.
+
+---
+
+## 3. Configuration
+
+All normal application configuration is maintained in `backend/config/orchestration_config.yaml`. Environment variables are not required for the standard setup.
+
+### Configuration sections
+
+| Section | Purpose |
+|---|---|
+| `paths` | Local database/data paths and shared-folder locations. |
+| `settings` | Heartbeat timeout, orchestration monitor interval, and demo-mode setting. |
+| `stations` | Registered machine IDs and the instruments associated with each station. |
+| `routes` | Maps experiment technique names to station IDs. |
+| `operations` | Maps techniques to the exact operation names implemented by the station agents. |
+
+Relative local paths such as `data/sdl_control.db` are resolved relative to the `backend/` directory. Shared subdirectories are resolved relative to `shared_root`.
+
+### Default station routing
+
+The default configuration includes the following technique-to-station routes:
+
+| Technique | Station ID |
 |---|---|
 | Sputtering | `DEPOSITION-PC` |
 | Sulfurization | `SULFURIZATION-PC` |
@@ -85,138 +191,336 @@ Edit this file to add or rename stations, instruments, routes, or operation name
 | XRD | `XRD-PC` |
 | SEM-EDS | `SEM-EDS-PC` |
 | Profilometry | `PROFILOMETRY-PC` |
+| Demo measurement/analysis | `DEMO-PC` |
+| Thermodynamic database generation | `SIMULATION-PC` |
 
-Change these assignments in the `routes` section. Change instrument associations in `stations`. The `operations` section must match the operation names registered by the station agents.
+The configured `operations` values must match the operation names registered by the corresponding station agents.
 
-## 3. Install and start the backend
+### Settings page
+
+The Control Center Settings page is informational and read-only. It does not edit or reload configuration. Its displayed station and route information is a static frontend snapshot in `frontend/src/WorkspacePages.tsx`; keep that display in sync if the YAML configuration is changed.
+
+---
+
+## 4. Start the application
+
+### 4.1 Start the backend
+
+In PowerShell:
 
 ```powershell
-cd backend
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python -m app.seed
+cd C:\LabSoftware\AUTOMATE-SDL\backend
+.\\.venv\\Scripts\\Activate.ps1
+
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-The SQLite database is created at the configured `paths.database` location. Keep this database when updating the application; do not delete it to install a new version.
+The backend creates/updates the SQLite schema and starts the orchestration and heartbeat monitor.
 
-## 4. Start the frontend
+Check the API documentation:
 
-In a second terminal:
+[http://localhost:8000/docs](http://localhost:8000/docs)
+
+### 4.2 Start the frontend
+
+In a second PowerShell window:
 
 ```powershell
-cd frontend
-npm install
+cd C:\LabSoftware\AUTOMATE-SDL\frontend
 npm run dev
 ```
 
-Open `http://localhost:5173`. The Vite development server proxies `/api` requests to `http://127.0.0.1:8000`.
+Open the Control Center:
 
-## 5. Shared folder structure
+[http://localhost:5173](http://localhost:5173)
 
-The backend uses the configured shared root and subdirectory names:
+The Vite development server proxies `/api` requests to `http://127.0.0.1:8000`.
+
+For a laboratory installation, use the laboratory's approved method to keep the backend and frontend processes running. The commands above are the development-server startup instructions; they do not configure a Windows service or scheduled task.
+
+---
+
+## 5. Fresh installation versus upgrade
+
+### Fresh installation
+
+A fresh installation means:
+
+- A clean repository checkout.
+- A new local SQLite database at `backend/data/sdl_control.db`.
+- The intended configuration copied or applied to the new checkout.
+- The existing laboratory shared root and Campaign Manager source root retained, unless a coordinated migration to new locations is intended.
+
+A fresh database starts with no previous campaign, experiment, or task history. The shared folder is **not** reset by creating a new database. Old demo YAML files, heartbeats, status files, instructions, and output folders may remain there.
+
+Do not manually delete old files from `instructions/` or `status/` while station agents may still be processing tasks. Preserve existing data until it has been reviewed and archived safely.
+
+### Upgrade an existing installation
+
+To update an existing checkout:
+
+1. Stop the backend and frontend.
+2. Back up the SQLite database and local YAML configuration.
+3. Pull the intended update from `main`.
+4. Reinstall/update backend dependencies and frontend dependencies.
+5. Build the frontend and restart both processes.
+
+Example:
+
+```powershell
+cd C:\LabSoftware\AUTOMATE-SDL
+git status
+git pull origin main
+
+cd backend
+.\\.venv\\Scripts\\Activate.ps1
+pip install -r requirements.txt
+
+cd ..\frontend
+npm install
+npm run build
+```
+
+If the local YAML configuration has been modified, preserve it before pulling and reconcile it with the updated repository configuration. Do not overwrite it blindly.
+
+**Keep the existing SQLite database when upgrading. Do not delete it to install a new version.** The backend applies additive schema compatibility updates at startup.
+
+---
+
+## 6. Shared-folder layout
+
+The backend uses the configured shared root and subdirectory names. The default layout is:
 
 ```text
-SDL-SHARED/
+Orchestration/
 ├── experiments/
-├── instructions/<MACHINE_ID>/
-├── status/<MACHINE_ID>/
+│   └── <EXPERIMENT_ID>.yaml
+├── instructions/
+│   └── <MACHINE_ID>/
+├── status/
+│   └── <MACHINE_ID>/
 ├── heartbeat/
-│   ├── machines/<MACHINE_ID>.json
-│   └── instruments/<INSTRUMENT_ID>.json
-└── data/<EXPERIMENT_ID>/
+│   ├── machines/
+│   │   └── <MACHINE_ID>.json
+│   └── instruments/
+│       └── <INSTRUMENT_ID>.json
+└── data/
+    └── <EXPERIMENT_ID>/
+        └── <EXPERIMENT_ID>_<TECHNIQUE>/
 ```
 
-The task instruction and status folders remain compatible with the file-based station protocol. Agents do not access the Control Center database.
+The orchestrator publishes task instruction JSON files under `instructions/<MACHINE_ID>/`. Station agents read their own instruction folder and publish task status JSON files under `status/<MACHINE_ID>/`.
 
-## 6. Heartbeat JSON
+Station agents do not connect to the Control Center database or API. The shared-folder protocol is their communication channel.
 
-Machine and instrument heartbeats are independent. Separate files are supported:
+### Heartbeat files
 
-`heartbeat/machines/DEPOSITION-PC.json`
-
-```json
-{"timestamp":"2026-12-19T10:00:00Z","alive":true}
-```
-
-`heartbeat/instruments/SPUTTERING.json`
-
-```json
-{"timestamp":"2026-12-19T10:00:00Z","alive":true}
-```
-
-A combined heartbeat file is also supported:
+Machine and instrument heartbeats are independent. Example machine heartbeat:
 
 ```json
 {
-  "machines": {"DEPOSITION-PC": {"timestamp":"2026-12-19T10:00:00Z","alive":true}},
-  "instruments": {"SPUTTERING": {"timestamp":"2026-12-19T10:00:00Z","alive":true}}
+  "timestamp": "2026-12-19T10:00:00Z",
+  "alive": true
 }
 ```
 
-The default stale threshold is 45 seconds and is configured under `settings.heartbeat_stale_seconds`. Missing heartbeat data is not treated as online. Machine and instrument status are evaluated separately.
+Example instrument heartbeat:
 
-## 7. Experiment workflow
+```json
+{
+  "timestamp": "2026-12-19T10:00:00Z",
+  "alive": true
+}
+```
 
-1. Import an experiment YAML through `POST /api/v1/experiments/import`.
-2. Start it through `POST /api/v1/experiments/{experiment_id}/start`.
-3. The orchestrator reads enabled deposition, post-processing and characterization entries and issues tasks sequentially.
-4. It writes task JSON to `instructions/<MACHINE_ID>/`.
-5. The task remains `pending` while the station waits for local sample-loading confirmation.
-6. The station reports `running` only after confirmation and operation start.
-7. The station writes its task status to `status/<MACHINE_ID>/<task_id>.json`.
-8. After completion, the orchestrator issues the next eligible task.
+The default stale threshold is 45 seconds and is configured by `settings.heartbeat_stale_seconds`. Missing or stale heartbeat data is not treated as online.
 
-Pause stops issuing new tasks only. Resume allows task issuance to continue. Abort permanently terminates the experiment workflow and prevents further task issuance. Already-issued station tasks are not remotely stopped. Instrument-level pause and abort remain local to the station.
+---
 
-## 8. API endpoints
+## 7. Campaign import and execution
+
+### Campaign Manager folder layout
+
+Campaign Manager generates one folder per campaign. The expected layout is:
+
+```text
+SDL Plans/
+└── <CAMPAIGN_ID>/
+    ├── campaign_master.yaml
+    ├── experiment_setup.yaml
+    └── experiments/
+        ├── generation_manifest.yaml
+        ├── EXP_0001/
+        │   └── experiment_setup.yaml
+        ├── EXP_0002/
+        │   └── experiment_setup.yaml
+        └── ...
+```
+
+Set `paths.campaigns_root` to the parent directory containing these campaign folders.
+
+### Import a campaign
+
+1. Open **Campaigns** in the Control Center.
+2. Select a campaign folder from the dropdown.
+3. Choose the experimental data handling policy.
+4. Select **Import / re-import**.
+5. Start the campaign when ready.
+
+Previously imported folders remain selectable. Every import creates an execution run with its own campaign run ID. The source Campaign Manager ID is retained as `source_campaign_id`, and the run number is displayed in the Control Center.
+
+The backend reads the campaign master and imports the experiments listed in `experiments/generation_manifest.yaml`, in manifest order. It validates the referenced setup files and identifiers before saving campaign records. Import does not regenerate experiments or modify the Campaign Manager source files.
+
+### Output policies
+
+| Policy | Behaviour |
+|---|---|
+| **Create a new data folder** (`new_folder`) | Creates new runtime experiment IDs and new output roots. Previous run data is kept untouched. This is the recommended default. |
+| **Reuse latest data folder** (`replace_existing`) | Moves the previous output folders to sibling backup folders before reusing the data roots. Previous files are preserved. This is refused while an older run has pending, operator-waiting, running, or blocked station tasks. |
+
+If a task's output directory already exists, the Control Center raises an output-conflict decision. The operator can move the existing output to a backup and continue, or stop that experiment. The application does not silently overwrite existing output.
+
+The first import keeps the source campaign ID as its execution campaign ID for compatibility. Subsequent imports receive distinct execution campaign IDs. Station instructions retain the original source campaign ID and also include the separate campaign run ID.
+
+### Scheduling and failure handling
+
+Steps within each experiment run sequentially. Different experiments may run concurrently if their next tasks require available, independently reserved instruments.
+
+If a station reports a failed, blocked, or cancelled task, campaign progression pauses and the campaign is marked as needing attention. The operator can:
+
+- **Retry experiment:** issue a new task attempt for the failed workflow step. The original task remains in history.
+- **Skip experiment:** mark the failed experiment as skipped and proceed to the next manifest entry.
+- **Stop campaign:** stop issuing new tasks for the campaign. Already-issued station tasks may continue.
+
+Pause prevents new task issuance but does not interrupt tasks already issued to stations. Resume allows scheduling to continue. Stop preserves progress and task history. Restart reopens the campaign from saved progress and resumes only when there is no unresolved failure requiring operator attention.
+
+The Experiments page initially shows 10 records per page. Pagination changes only the displayed records; it does not remove experiments from the database or campaign queue.
+
+Campaign Manager source IDs such as `EXP_0001` can repeat across campaigns. AUTOMATE SDL retains the source ID for display and uses a campaign-scoped runtime experiment ID internally to avoid database and task collisions.
+
+---
+
+## 8. Demo simulator
+
+The demo simulator is software-only. It does not contact or operate real laboratory instruments.
+
+Set `settings.demo_mode_enabled: true` to enable it. The demo endpoints return not found when demo mode is disabled.
+
+### Single demo experiment
+
+1. Open **Experiments**.
+2. Select **Create demo experiment**.
+3. Start the created experiment.
+4. When its task is pending, select **Confirm sample loaded** to simulate local station confirmation.
+5. When it is running, select **Simulate completion**.
+6. The orchestrator then issues the next demo workflow step.
+
+The simulator creates a `DEMO-PC`, a `DEMO-INSTRUMENT`, synthetic heartbeats, task status files, and small JSON result files under the configured shared root.
+
+### Parallel demo campaign and instrument hand-off
+
+On the **Campaigns** page, select **Create parallel demo campaign**. It creates three simulated experiments sharing two virtual instruments: `DEMO-INSTRUMENT-A` and `DEMO-INSTRUMENT-B`.
+
+1. Start the campaign. The first two experiments should receive tasks on separate instruments in the same scheduling cycle. The third experiment waits for instrument A.
+2. Open **Experiments** and confirm the first two demo tasks.
+3. Simulate completion of either task.
+4. On the next orchestration tick, the waiting third experiment should receive the released instrument, while the other original task remains active.
+5. Confirm and complete the remaining tasks.
+
+This tests campaign scheduling, concurrent tasks, instrument reservations, status-file synchronization, and reservation release without laboratory hardware.
+
+For a real laboratory installation, set `demo_mode_enabled: false`. Demo records in an old SQLite database and old demo files in shared storage are not automatically removed by disabling demo mode.
+
+---
+
+## 9. Control Center pages
+
+| Page | Purpose |
+|---|---|
+| **Dashboard** | Overall campaign progress and instrument health. |
+| **Campaigns** | Import/re-import campaigns, start/pause/resume/stop/restart, and handle campaign failures. |
+| **Experiments** | Inspect experiment workflows and operate standalone experiments. Campaign-managed experiments are controlled from Campaigns. |
+| **Machines** | View machine registration and heartbeat state. |
+| **Instruments** | View instrument health and heartbeat details. |
+| **Tasks & Queue** | Inspect station tasks and their status. |
+| **Data & Files** | Reserved for a future NOMAD upload status dashboard. It is not a file browser and does not currently display live upload records. |
+| **Settings** | Static, read-only overview of application configuration. It does not edit settings or call a configuration API. |
+
+The NOMAD page is currently a placeholder. It describes the intended Pending, Uploaded, and Failed status categories; it does not report actual NOMAD uploads.
+
+---
+
+## 10. API endpoints
+
+Interactive API documentation is available at `http://localhost:8000/docs`.
+
+The main endpoints include:
 
 - `GET /api/v1/health`
 - `GET /api/v1/machines`
 - `GET /api/v1/instruments`
-- `GET /api/v1/experiments?offset=0&limit=10` (paginated; default 10)
+- `GET /api/v1/experiments?offset=0&limit=10`
 - `GET /api/v1/campaigns`
-- `GET /api/v1/campaigns/folders` (eligible folders under `campaigns_root`, with imported state)
-- `POST /api/v1/campaigns/import` with `{ "campaign_folder": "<FOLDER_NAME>", "output_policy": "new_folder" }` (also accepts `replace_existing`; legacy `campaign_id` selector remains supported)
+- `GET /api/v1/campaigns/folders`
+- `POST /api/v1/campaigns/import`
 - `GET /api/v1/campaigns/{campaign_id}`
-- `POST /api/v1/campaigns/{campaign_id}/start|pause|resume|stop|reopen`
-- `POST /api/v1/campaigns/{campaign_id}/experiments/{experiment_id}/retry|skip|reopen|output-conflict`
+- `POST /api/v1/campaigns/{campaign_id}/start`
+- `POST /api/v1/campaigns/{campaign_id}/pause`
+- `POST /api/v1/campaigns/{campaign_id}/resume`
+- `POST /api/v1/campaigns/{campaign_id}/stop`
+- `POST /api/v1/campaigns/{campaign_id}/reopen`
 - `GET /api/v1/campaigns/{campaign_id}/experiments?offset=0&limit=10`
 - `POST /api/v1/experiments/import`
-- `POST /api/v1/experiments/{id}/start`
-- `POST /api/v1/experiments/{id}/pause`
-- `POST /api/v1/experiments/{id}/resume`
-- `POST /api/v1/experiments/{id}/abort`
+- `POST /api/v1/experiments/{experiment_id}/start`
+- `POST /api/v1/experiments/{experiment_id}/pause`
+- `POST /api/v1/experiments/{experiment_id}/resume`
+- `POST /api/v1/experiments/{experiment_id}/abort`
 - `GET /api/v1/tasks`
 
-Interactive API documentation: `http://localhost:8000/docs`.
+Demo endpoints are under `/api/v1/demo` and are available only when demo mode is enabled.
 
-## Demo orchestration simulator (no laboratory hardware)
+---
 
-Open **Experiments** in the frontend and use **Create demo machine & experiment**. This creates a software-only `DEMO-PC`, a `DEMO-INSTRUMENT`, independent heartbeat JSON files, and a two-step demo experiment (`DEMO-ORCH-001`, then `DEMO-ORCH-002`, etc.). It does not contact or operate any real station.
+## 11. Operational checks and troubleshooting
 
-1. Press **Run experiment** on the demo experiment.
-2. The orchestrator publishes the first task to `instructions/DEMO-PC/`.
-3. The task appears as `PENDING`. Press **Confirm sample loaded** to simulate the station's local user confirmation. The simulator writes a station-style `RUNNING` status JSON.
-4. Press **Simulate completion** to write a `COMPLETED` status JSON and a small JSON result file.
-5. The orchestrator then issues the second demo step. Repeat the confirmation and completion actions.
-6. Try **Pause** while the second task is pending. The issued task remains available, but the orchestrator must not create another task. **Resume** allows workflow progression. **Abort** permanently closes the experiment workflow; it does not stop an already-issued demo task.
+### Before starting a real campaign
 
-The simulator's confirm/complete buttons are only shown for `DEMO-PC` tasks. Real station tasks do not show these controls. Demo machine and instrument heartbeats are written separately under `heartbeat/machines/DEMO-PC.json` and `heartbeat/instruments/DEMO-INSTRUMENT.json`.
+- Confirm the Control Center backend and frontend start without errors.
+- Confirm `shared_root` is reachable from the Control Center computer.
+- Confirm every station agent uses the same shared root.
+- Confirm the station and instrument heartbeat files are being updated.
+- Confirm the required campaign folder appears in the Campaigns import dropdown.
+- Import the campaign and inspect its planned experiments before starting.
+- Use the **Create a new data folder** output policy for the first run unless there is a deliberate reason to reuse an existing data root.
 
-### Parallel campaign and instrument hand-off test
+### The frontend says the API is unavailable
 
-On the **Campaigns** page, use **Create parallel demo campaign**. It creates three campaign-managed experiments on one software-only `DEMO-PC`, sharing two virtual instruments: `DEMO-INSTRUMENT-A` and `DEMO-INSTRUMENT-B`. No real station agent or laboratory instrument is contacted.
+- Confirm the backend is running on port 8000.
+- Open `http://localhost:8000/docs` to check that the API responds.
+- Confirm the frontend is running on port 5173 and is using its Vite API proxy.
 
-1. Press **Start campaign**. The scheduler should issue two tasks in the same scheduling cycle: experiment 1 on instrument A and experiment 2 on instrument B. Experiment 3 also requests A, so it must remain queued with no task issued.
-2. Open **Experiments**. For the first two tasks, press **Confirm sample loaded**. Both should become `RUNNING` while holding separate instrument reservations.
-3. Press **Simulate completion** for either running task. On the next orchestration tick, that experiment should complete and the waiting third experiment should receive a task on the released instrument. The other original task should remain active.
-4. Confirm the new task. There should again be two concurrently running tasks, one on each virtual instrument. Complete the remaining tasks to finish the campaign.
+### A machine or instrument appears offline
 
-This is an end-to-end check of campaign scheduling, cross-experiment parallelism, per-instrument reservations, task status-file synchronization, completion, and reservation release. The simulator writes station-style task status files under `status/DEMO-PC/` and result JSON beneath each experiment's configured output destination. The existing single-experiment simulator remains available separately.
+- Confirm the station agent is running.
+- Confirm the station can access the shared root.
+- Check that the expected heartbeat JSON file exists under `heartbeat/machines/` or `heartbeat/instruments/`.
+- Check that the heartbeat timestamp is recent and `alive` is `true`.
+- Confirm the machine/instrument IDs match the `stations` section in the YAML configuration.
 
+### Campaign folders do not appear
 
-## Frontend refresh behaviour
+- Confirm `campaigns_root` points to the parent directory of the campaign folders.
+- Confirm the Control Center computer has permission to read that directory.
+- Confirm each campaign contains the expected master YAML and generation manifest files.
 
-Background polling updates data without replacing the page with a loading screen after the first successful load. This prevents the previous refresh cycle from remounting the page and jumping the scroll position to the top. Internal navigation links use React Router links rather than forcing a full browser reload.
+### A task remains pending
+
+A pending task may be waiting for local sample-loading confirmation at the station. Check the station agent and its local operator workflow. Do not assume that pending means the instrument is executing.
+
+### Existing test or demo data is present
+
+A new SQLite database does not clean the shared runtime folder. Existing files under `experiments/`, `instructions/`, `status/`, `heartbeat/`, and `data/` may remain. Review and archive data deliberately; never remove instructions or status files while a station task may still be active.
+
+---
+
+**Stability policy:** Keep the current feature set fixed. Prioritise reproducible installation, configuration consistency, safe data handling, real-station verification, and bug fixes before considering further functionality.

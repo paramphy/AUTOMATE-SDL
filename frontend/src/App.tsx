@@ -3,6 +3,7 @@ import type {ReactNode} from 'react'
 import {Link,NavLink,Route,Routes,useLocation} from 'react-router-dom'
 import {Activity,AlertCircle,ArrowRight,Boxes,CheckCircle2,ChevronLeft,ChevronRight,Clock,Cpu,Database,FlaskConical,Gauge,LayoutDashboard,LoaderCircle,Menu,Pause,Play,RefreshCw,RotateCcw,Settings,SkipForward,Square,Upload} from 'lucide-react'
 import {api} from './api'
+import {NomadUploadsPage,SettingsPage} from './WorkspacePages'
 import type {Campaign,CampaignExperimentsPage,CampaignFolder,Experiment,Health,Instrument,Machine,PlannedStep,Task} from './types'
 
 const PAGE_SIZE=10
@@ -539,6 +540,8 @@ export default function App(){
        <PageHeading title="Tasks & queue" description="Individual instrument operations and their station-reported status." aside={<Pill value={tasks.length+' tasks'}/>}/>
        <section className="panel"><table><thead><tr><th>Task</th><th>Experiment</th><th>Station</th><th>Operation</th><th>Status</th><th>Created</th></tr></thead><tbody>{tasks.map(t=><tr key={t.task_id}><td><b>{t.task_id}</b><small>{t.name}</small></td><td>{t.experiment_id||'—'}</td><td>{t.machine_id||'—'}</td><td>{t.operation||'—'}</td><td><Pill value={niceStatus(t.status)}/></td><td>{heartbeat(t.created_at)}</td></tr>)}</tbody></table>{!tasks.length&&<Empty>No tasks have been issued.</Empty>}</section>
       </>}/>
+      <Route path="/data" element={<NomadUploadsPage/>}/>
+      <Route path="/settings" element={<SettingsPage/>}/>
       <Route path="*" element={<div className="panel placeholder"><Settings/><h2>{title}</h2><p>This section is not connected in this release.</p></div>}/>
      </Routes>
     </>}
