@@ -14,7 +14,7 @@ const stationRows = [
   { machine: 'XRD-PC', name: 'XRD PC', instruments: 'XRD' },
   { machine: 'SEM-EDS-PC', name: 'SEM-EDS PC', instruments: 'SEM_EDS' },
   { machine: 'PROFILOMETRY-PC', name: 'Profilometry PC', instruments: 'PROFILOMETRY' },
-  { machine: 'DEMO-PC', name: 'Demo Machine', instruments: 'DEMO-INSTRUMENT' },
+  { machine: 'DEMO-PC', name: 'Demo Machine', instruments: 'DEMO-INSTRUMENT · DEMO-INSTRUMENT-A · DEMO-INSTRUMENT-B' },
   { machine: 'SIMULATION-PC', name: 'Simulation Machine', instruments: 'THERMODYNAMIC_DATABASE_GENERATOR' },
 ]
 
