@@ -8,6 +8,7 @@ from app.services_orchestration import (
     is_output_conflict_task,
     output_conflict_message,
     parse_experiment_yaml,
+    validate_step_instruments,
     resolve_output_conflict,
     SHARED_ROOT,
     utcnow,
@@ -60,7 +61,8 @@ def list_experiments(offset: int = 0, limit: int = 10, db: Session = Depends(get
 @router.post("/import", status_code=201)
 def import_experiment(payload: ExperimentImport, db: Session = Depends(get_db)):
     try:
-        doc, _ = parse_experiment_yaml(payload.yaml_text)
+        doc, steps = parse_experiment_yaml(payload.yaml_text)
+        validate_step_instruments(steps)
     except Exception as exc:
         raise HTTPException(422, str(exc))
     experiment_id = str(doc["experiment_id"])
