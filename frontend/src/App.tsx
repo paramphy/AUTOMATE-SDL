@@ -82,6 +82,7 @@ function TaskRows({tasks}:{tasks:Task[]}){
   {tasks.length?tasks.map(task=><div className="task-row" key={task.task_id}>
    <div className="task-row-main">
     <b>{task.name}</b><small>{task.machine_id||'Station unknown'} · {task.task_id}</small>
+    {normalized(task.status)==='waiting_for_station'&&<small className="waiting">Waiting for station — this task will be issued when the machine and instrument have fresh heartbeats.</small>}
     {normalized(task.status)==='pending'&&<small className="waiting">Pending — station may be waiting for sample-loading confirmation.</small>}
     {task.error&&<small className="error-text">{task.error}</small>}
     {task.output_files?.length?<small>Outputs: {task.output_files.join(', ')}</small>:null}
