@@ -34,6 +34,8 @@ def login(
             detail="Invalid user ID or password.",
         )
 
+    request.state.auth_user_id = user.id
+    request.state.auth_username = user.username
     set_session_cookie(request, response, user)
     return {"user": public_user(user)}
 
