@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json, uuid, os
+import json, uuid, os, logging
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any
@@ -135,6 +135,17 @@ def _atomic_json(path: Path, payload: dict):
     tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding='utf-8')
     os.replace(tmp, path)
 
+
+def _atomic_yaml(path: Path, payload: dict):
+    """Atomically publish an experiment progress snapshot as YAML."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(
+        yaml.safe_dump(payload, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+    os.replace(tmp, path)
+
 def _event(db, task, event_type, message=None):
     db.add(TaskEvent(task_id=task.id, event_type=event_type, message=message))
 
@@ -182,6 +193,102 @@ def _task_output_destination(exp: Experiment, experiment_type: str) -> str:
     data_root = _experiment_data_root(exp)
     relative_root = data_root.relative_to(Path(SHARED_ROOT).resolve())
     return (relative_root / f"{data_root.name}_{experiment_type}").as_posix()
+
+
+
+_PROGRESS_FILE_NAME = "experiment_progress.yaml"
+
+
+def write_experiment_progress(db: Session, exp: Experiment) -> Path:
+    """Write the complete experiment definition plus compact boolean progress flags.
+
+    The source experiment definition remains at the document root. The only
+    generated addition is a small progress mapping containing started,
+    stopped and done flags for the experiment and its workflow steps.
+    """
+    data_root = _experiment_data_root(exp)
+    progress_path = data_root / _PROGRESS_FILE_NAME
+
+    source_doc, planned_steps = parse_experiment_yaml(exp.source_yaml or "")
+    document = dict(source_doc)
+
+    # areal_density is no longer part of the experiment schema. Do not carry
+    # this legacy field forward from older campaign files.
+    materials = document.get("materials")
+    if isinstance(materials, dict):
+        materials.pop("areal_density", None)
+
+    tasks = (
+        db.query(Task)
+        .filter(Task.experiment_id == exp.id)
+        .order_by(Task.id.asc())
+        .all()
+    )
+    tasks_by_step: dict[str, list[Task]] = {}
+    for task in tasks:
+        tasks_by_step.setdefault(str(task.step_id or ""), []).append(task)
+
+    experiment_stopped = exp.status in {"stopped", "aborted"}
+    experiment_done = exp.status == "completed"
+    experiment_started = bool(tasks) or exp.status in {
+        "running",
+        "paused",
+        "needs_attention",
+        "completed",
+    }
+
+    step_records = []
+    for step in planned_steps:
+        step_id = str(step["step_id"])
+        attempts = tasks_by_step.get(step_id, [])
+        latest = attempts[-1] if attempts else None
+        step_done = bool(latest and latest.status == "completed")
+
+        step_records.append({
+            "step_id": step_id,
+            "name": step.get("name"),
+            "started": any(
+                task.started_at is not None
+                or task.status in {"running", "completed", "failed"}
+                for task in attempts
+            ),
+            "stopped": bool(experiment_stopped and not step_done),
+            "done": step_done,
+        })
+
+    progress = {
+        "started": experiment_started,
+        "stopped": experiment_stopped,
+        "done": experiment_done,
+        "steps": step_records,
+    }
+    document["progress"] = progress
+
+    # Do not repeatedly rewrite the shared file when nothing has changed.
+    if progress_path.is_file():
+        try:
+            previous_document = yaml.safe_load(
+                progress_path.read_text(encoding="utf-8")
+            )
+            if previous_document == document:
+                return progress_path
+        except (OSError, yaml.YAMLError):
+            pass
+
+    _atomic_yaml(progress_path, document)
+    return progress_path
+
+
+def _update_all_experiment_progress(db: Session) -> None:
+    """Refresh progress snapshots without allowing a file-write issue to stop scheduling."""
+    for exp in db.query(Experiment).all():
+        try:
+            write_experiment_progress(db, exp)
+        except Exception:
+            logging.exception(
+                "Could not update experiment_progress.yaml for experiment %s",
+                exp.experiment_id,
+            )
 
 
 def _destination_path(destination: str) -> Path:
@@ -740,6 +847,7 @@ def orchestration_tick():
                 else:
                     _create_next_task(db, exp)
         db.commit()
+        _update_all_experiment_progress(db)
     except Exception:
         db.rollback(); raise
     finally:

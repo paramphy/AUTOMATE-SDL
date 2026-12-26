@@ -305,13 +305,22 @@ Orchestration/
 │   └── instruments/
 │       └── <INSTRUMENT_ID>.json
 └── data/
-    └── <EXPERIMENT_ID>/
-        └── <EXPERIMENT_ID>_<TECHNIQUE>/
+    └── <RUNTIME_EXPERIMENT_ID>/
+        ├── experiment_progress.yaml
+        └── <RUNTIME_EXPERIMENT_ID>_<TECHNIQUE>/
 ```
 
 The orchestrator publishes task instruction JSON files under `instructions/<MACHINE_ID>/`. Station agents read their own instruction folder and publish task status JSON files under `status/<MACHINE_ID>/`.
 
 Station agents do not connect to the Control Center database or API. The shared-folder protocol is their communication channel.
+
+Each experiment data root also contains an orchestrator-managed `experiment_progress.yaml`. The file retains the original experiment definition at the document root, including sample ID and sample metadata, all material elements and stoichiometry values, deposition and post-processing parameters, temperatures, pressures, rates, gas settings, recipe references, characterization settings, campaign definition, experiment name, and other source fields. The obsolete `materials.areal_density` field is not written. The orchestrator adds a compact `progress` section without replacing or summarizing the experimental definition.
+
+The `progress` section contains only boolean `started`, `stopped`, and `done` flags for the experiment and each workflow step. A step with `started: true`, `done: false`, and `stopped: false` is in progress; all-false flags indicate a step that has not started. No progress timestamps, task history, summaries, or duplicated campaign metadata are added.
+
+The orchestrator refreshes this snapshot after each monitoring cycle and only rewrites it when tracked information changes. Updates use a temporary file followed by an atomic replacement, so readers should not see a partially written YAML document. Do not edit `experiment_progress.yaml` manually; it is generated from the imported experiment YAML and the orchestrator's task records.
+
+**Stop semantics are preserved:** the `stopped` flags describe the orchestrator workflow. They do not mean that an operation already issued to a station has been interrupted; the station and local operator remain responsible for that operation.
 
 ### Heartbeat files
 
