@@ -185,7 +185,16 @@ def nomad_health_check():
         }
 
     parsed = urlparse(api_url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password:
+    api_path_is_valid = parsed.path.rstrip("/").endswith("/api/v1")
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.netloc
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or not api_path_is_valid
+    ):
         return {
             "status": "invalid_configuration",
             "configured": True,
