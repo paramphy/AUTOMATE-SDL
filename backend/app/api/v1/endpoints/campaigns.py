@@ -20,6 +20,7 @@ from app.services_orchestration import (
     output_conflict_message,
     parse_experiment_yaml,
     validate_step_instruments,
+    safe_data_folder_name,
     resolve_output_conflict,
     cancel_unissued_task,
     utcnow,
@@ -484,6 +485,11 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
     previous_runs = _source_campaign_runs(db, source_campaign_id)
     run_number = max((int(c.run_number or 1) for c in previous_runs), default=0) + 1
     run_token = uuid.uuid4().hex[:8]
+    campaign_folder_component = safe_data_folder_name(campaign_name, source_campaign_id)
+    if run_number > 1:
+        campaign_folder_component = f"{campaign_folder_component}__RUN{run_number}"
+    campaign_data_root = SHARED_ROOT / OUTPUT_DIRECTORY / campaign_folder_component
+
     if not previous_runs:
         execution_campaign_id = source_campaign_id
     else:
@@ -520,16 +526,31 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
 
     prepared_with_roots = []
     backup_moves: list[tuple[Path, Path]] = []
+    used_experiment_folders: set[str] = set()
     try:
         for source_id, experiment_name, source_yaml, order, source_path in prepared:
             runtime_suffix = hashlib.sha256(execution_campaign_id.encode("utf-8")).hexdigest()[:12]
             runtime_id = f"{source_id}__{runtime_suffix}"
-            fallback_root = SHARED_ROOT / OUTPUT_DIRECTORY / runtime_id
+            experiment_folder_component = safe_data_folder_name(experiment_name, source_id)
+            folder_key = experiment_folder_component.casefold()
+            if folder_key in used_experiment_folders:
+                raise ValueError(
+                    "Two experiments resolve to the same data-folder name after sanitization: "
+                    f"{experiment_folder_component!r}. Give each experiment a unique experiment_name."
+                )
+            used_experiment_folders.add(folder_key)
+
+            fallback_root = campaign_data_root / experiment_folder_component
             previous_exp = previous_experiments.get(source_id)
             if payload.output_policy == "replace_existing" and previous_exp:
                 data_root = _safe_campaign_data_root(previous_exp.data_path, fallback_root)
             else:
                 data_root = _safe_campaign_data_root(None, fallback_root)
+                if data_root.exists():
+                    raise FileExistsError(
+                        f"Experiment data folder already exists and will not be overwritten: {data_root}. "
+                        "Archive it or choose a different campaign/experiment name."
+                    )
             prepared_with_roots.append(
                 (runtime_id, source_id, experiment_name, source_yaml, order, source_path, data_root)
             )
@@ -559,6 +580,8 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
                     if backup_root.exists():
                         raise FileExistsError(f"Backup destination already exists: {backup_root}")
                     backup_moves.append((data_root, backup_root))
+    except FileExistsError as exc:
+        raise HTTPException(409, str(exc))
     except Exception as exc:
         raise HTTPException(422, f"Campaign output configuration failed: {exc}")
 
