@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 import yaml
 from sqlalchemy.orm import Session
-from app.core.config import (APP_CONFIG, SHARED_ROOT, HEARTBEAT_STALE_SECONDS, MONITOR_INTERVAL_SECONDS, INSTRUCTION_DIRECTORY, STATUS_DIRECTORY, HEARTBEAT_DIRECTORY, EXPERIMENTS_DIRECTORY, OUTPUT_DIRECTORY)
+from app.core.config import (APP_CONFIG, SHARED_ROOT, HEARTBEAT_STALE_SECONDS, HEARTBEAT_FUTURE_TOLERANCE_SECONDS, MONITOR_INTERVAL_SECONDS, INSTRUCTION_DIRECTORY, STATUS_DIRECTORY, HEARTBEAT_DIRECTORY, EXPERIMENTS_DIRECTORY, OUTPUT_DIRECTORY)
 from app.database.session import SessionLocal
 from app.models import Campaign, Experiment, Task, TaskEvent, Machine, Instrument
 
@@ -27,15 +27,31 @@ def _normal(s: str) -> str:
     return ''.join(c.lower() if c.isalnum() else '_' for c in s).strip('_')
 
 
-ACTIVE_TASK_STATUSES = ('pending', 'waiting_for_operator', 'running', 'blocked')
+ACTIVE_TASK_STATUSES = ('waiting_for_station', 'pending', 'waiting_for_operator', 'running', 'blocked')
+
+
+def _station_is_ready(db: Session, machine_id: str, instrument_id: str | None) -> bool:
+    """Require fresh machine and instrument heartbeats before issuing a task."""
+    if not instrument_id:
+        return False
+    machine = db.query(Machine).filter_by(machine_id=machine_id).first()
+    instrument = db.query(Instrument).filter_by(instrument_id=instrument_id).first()
+    return bool(
+        machine
+        and machine.is_online is True
+        and instrument
+        and instrument.machine_id == machine.id
+        and instrument.is_alive is True
+        and instrument.status not in {"offline", "unavailable", "error", "fault", "unknown"}
+    )
 
 
 def _instrument_is_available(db: Session, instrument_id: str | None, machine_id: int) -> bool:
     """Return whether a physical instrument can accept another task.
 
-    An issued task reserves its instrument while it is pending, awaiting an
-    operator, running, or blocked. Completed, failed, and cancelled tasks no
-    longer hold the reservation.
+    A task reserves its instrument from the moment it is queued for a station,
+    including while the station is offline, awaiting an operator, running, or
+    blocked. Terminal tasks release the reservation.
 
     Older task records may not contain instrument_id. Such a task conservatively
     reserves every instrument on its machine until its status becomes terminal.
@@ -438,6 +454,14 @@ def _parse_dt(value):
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except (ValueError, TypeError): return None
 
+
+def _heartbeat_is_fresh(timestamp: datetime | None, now: datetime, stale_seconds: int) -> bool:
+    if timestamp is None:
+        return False
+    age = now - timestamp
+    future_tolerance = timedelta(seconds=HEARTBEAT_FUTURE_TOLERANCE_SECONDS)
+    return -future_tolerance <= age <= timedelta(seconds=stale_seconds)
+
 def _alive_value(value):
     """Interpret legacy boolean heartbeat fields."""
     if isinstance(value, str):
@@ -562,13 +586,13 @@ def _apply_heartbeat(db: Session):
         if not isinstance(data, dict):
             previous = _parse_dt(machine.last_heartbeat)
             if previous:
-                machine.is_online = now - previous <= timedelta(seconds=stale)
+                machine.is_online = _heartbeat_is_fresh(previous, now, stale)
                 machine.status = 'online' if machine.is_online else 'offline'
             continue
 
         ts = _parse_dt(data.get('timestamp') or data.get('last_seen') or data.get('updated_at'))
         alive = _heartbeat_state(data, instrument=False)
-        fresh = bool(ts and timedelta(0) <= now - ts <= timedelta(seconds=stale))
+        fresh = _heartbeat_is_fresh(ts, now, stale)
         machine.last_heartbeat = ts
         machine.is_online = bool(alive is True and fresh)
         machine.status = 'online' if machine.is_online else ('offline' if alive is not None or ts else 'unknown')
@@ -594,13 +618,13 @@ def _apply_heartbeat(db: Session):
         if not isinstance(data, dict):
             previous = _parse_dt(instrument.last_heartbeat)
             if previous:
-                instrument.is_alive = now - previous <= timedelta(seconds=stale)
+                instrument.is_alive = _heartbeat_is_fresh(previous, now, stale)
                 instrument.status = 'online' if instrument.is_alive else 'offline'
             continue
 
         ts = _parse_dt(data.get('timestamp') or data.get('last_seen') or data.get('updated_at'))
         alive = _heartbeat_state(data, instrument=True)
-        fresh = bool(ts and timedelta(0) <= now - ts <= timedelta(seconds=stale))
+        fresh = _heartbeat_is_fresh(ts, now, stale)
         instrument.last_heartbeat = ts
         instrument.is_alive = bool(alive is True and fresh)
         instrument.heartbeat_message = str(data.get('message') or '').strip() or None
@@ -618,7 +642,7 @@ def _sync_task_status(db: Session, task: Task):
     # Stations currently publish task lifecycle under "status"; accept both
     # "state" (legacy/future protocol) and "status" to keep the file contract compatible.
     state=str(data.get('state') or data.get('status') or '').strip().lower()
-    if state not in {'pending','waiting_for_operator','running','blocked','completed','failed','cancelled'}: return False
+    if state not in {'waiting_for_station','pending','waiting_for_operator','running','blocked','completed','failed','cancelled'}: return False
     # A task attempt is immutable once terminal. This prevents a stale status
     # file from resurrecting an attempt after the operator has retried or skipped it.
     if task.status in {'completed', 'failed', 'cancelled'} and state != task.status:
@@ -629,8 +653,23 @@ def _sync_task_status(db: Session, task: Task):
     if state=='running' and not task.started_at: task.started_at=_parse_dt(data.get('started_at')) or utcnow()
     if state in {'completed','failed'}:
         task.completed_at=_parse_dt(data.get('completed_at')) or _parse_dt(data.get('updated_at')) or utcnow()
-    outputs=data.get('output_files') or data.get('output_paths')
-    if outputs is not None: task.output_files=outputs
+    # Stations currently include their execution details under `result`. Normalize
+    # path-like values into the canonical Task.output_files field while accepting
+    # the explicit output_files/output_paths contract from newer agents.
+    outputs = data.get('output_files') or data.get('output_paths')
+    if outputs is None and isinstance(data.get('result'), dict):
+        result = data['result']
+        outputs = result.get('output_files') or result.get('output_paths')
+        if outputs is None:
+            outputs = [
+                str(value)
+                for key, value in result.items()
+                if (key.endswith('_path') or key == 'output_file') and isinstance(value, str)
+            ]
+    if isinstance(outputs, str):
+        outputs = [outputs]
+    if outputs is not None:
+        task.output_files = outputs
     if data.get('error') is not None: task.error=json.dumps(data.get('error')) if not isinstance(data.get('error'),str) else data.get('error')
     return changed
 
@@ -639,6 +678,17 @@ def _create_next_task(db: Session, exp: Experiment):
         return
     doc, steps = parse_experiment_yaml(exp.source_yaml or "")
     existing = db.query(Task).filter(Task.experiment_id == exp.id).order_by(Task.id).all()
+    if existing and existing[-1].status == "waiting_for_station":
+        waiting_task = existing[-1]
+        if _station_is_ready(db, waiting_task.machine.machine_id if waiting_task.machine else "", waiting_task.instrument_id):
+            instruction_path = _instruction_file(waiting_task)
+            waiting_task.status = "pending"
+            if not instruction_path.exists():
+                _publish_task_instruction(db, exp, waiting_task)
+            else:
+                _event(db, waiting_task, "issued_recovered", "Existing instruction file found; task is now pending station pickup.")
+        return
+
     if exp.retry_step_index is not None:
         next_index = exp.retry_step_index
     else:
@@ -698,7 +748,23 @@ def _create_next_task(db: Session, exp: Experiment):
     if str(step.get("operation") or "").lower() != "camera.capture":
         parameters.setdefault("output_path", destination)
 
+    if not instrument_id:
+        logging.warning(
+            "No instrument could be resolved for workflow step %s on %s; task is not issued.",
+            step["step_id"], step["machine_id"],
+        )
+        return
+
     output_exists = destination_path.exists()
+    if output_exists and destination_path.is_dir():
+        try:
+            # Empty folders left by interrupted captures are safe to reuse.
+            output_exists = next(destination_path.iterdir(), None) is not None
+        except OSError:
+            # Fail closed when the shared folder cannot be inspected.
+            output_exists = True
+
+    station_ready = _station_is_ready(db, step["machine_id"], instrument_id)
     task = Task(
         task_id=task_id,
         step_id=step["step_id"],
@@ -707,7 +773,7 @@ def _create_next_task(db: Session, exp: Experiment):
         operation=step["operation"],
         parameters=parameters,
         destination=destination,
-        status="waiting_for_operator" if output_exists else "pending",
+        status="waiting_for_operator" if output_exists else ("pending" if station_ready else "waiting_for_station"),
         error=f"{OUTPUT_CONFLICT_PREFIX}{destination_path}" if output_exists else None,
         machine_id=machine.id,
         instrument_id=instrument_id,
@@ -727,7 +793,10 @@ def _create_next_task(db: Session, exp: Experiment):
             exp.campaign.current_experiment_id = exp.experiment_id
         return
 
-    _publish_task_instruction(db, exp, task)
+    if station_ready:
+        _publish_task_instruction(db, exp, task)
+    else:
+        _event(db, task, "waiting_for_station", "Task queued but not issued because the target station or instrument has no fresh heartbeat.")
 
 def _refresh_demo_heartbeats():
     if not load_config().get('settings', {}).get('demo_mode_enabled', False): return

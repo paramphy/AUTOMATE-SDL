@@ -10,6 +10,7 @@ import logging
 import os
 import random
 import socket
+import threading
 import time
 import traceback
 from datetime import datetime, timezone
@@ -25,6 +26,9 @@ HEARTBEAT_INTERVAL_S = 10.0
 INSTRUMENT_CHECK_INTERVAL_S = 60.0
 LOG_LEVEL = logging.INFO
 
+_HEARTBEAT_LOCK = threading.RLock()
+_HEARTBEAT_STATE = ("online", "unknown", "Not checked yet")
+
 # Set to False only for a station that genuinely has no physical setup step.
 REQUIRE_OPERATOR_CONFIRMATION = True
 
@@ -36,7 +40,7 @@ def utc_now() -> str:
 def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     """Write in the same directory, then replace so readers never see half JSON."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
+    temporary = path.with_name(path.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
     with temporary.open("w", encoding="utf-8") as stream:
         json.dump(payload, stream, indent=2)
         stream.flush()
@@ -57,6 +61,16 @@ def task_id_of(task: dict[str, Any], path: Path) -> str:
 
 
 # ------------------------------- Operator UI --------------------------------
+def instruction_targets_station(path: Path) -> bool:
+    """Only this instrument may claim an instruction addressed to its instrument ID."""
+    try:
+        task = read_json(path)
+    except (OSError, ValueError) as exc:
+        logging.warning("Skipping unreadable instruction %s: %s", path.name, exc)
+        return False
+    return task.get("machine_id") == MACHINE_ID and task.get("instrument_id") == INSTRUMENT_ID
+
+
 def operator_confirmation(task: dict[str, Any]) -> tuple[str, str | None]:
     """Show on the logged-in instrument PC desktop. Returns ready/problem/cancel."""
     try:
@@ -154,15 +168,33 @@ def publish_status(task_id: str, status: str, **extra: Any) -> None:
     atomic_write_json(SHARED_FOLDER / "status" / MACHINE_ID / f"{task_id}.json", payload)
 
 
-def publish_heartbeats(machine_state: str, instrument_state: str, message: str = "") -> None:
+def _write_heartbeat_files(machine_state: str, instrument_state: str, message: str) -> None:
+    timestamp = utc_now()
     atomic_write_json(SHARED_FOLDER / "heartbeat" / "machines" / f"{MACHINE_ID}.json", {
         "machine_id": MACHINE_ID, "hostname": socket.gethostname(), "state": machine_state,
-        "updated_at": utc_now(), "message": message,
+        "updated_at": timestamp, "message": message,
     })
     atomic_write_json(SHARED_FOLDER / "heartbeat" / "instruments" / f"{INSTRUMENT_ID}.json", {
         "machine_id": MACHINE_ID, "instrument_id": INSTRUMENT_ID,
-        "state": instrument_state, "updated_at": utc_now(), "message": message,
+        "state": instrument_state, "updated_at": timestamp, "message": message,
     })
+
+
+def publish_heartbeats(machine_state: str, instrument_state: str, message: str = "") -> None:
+    global _HEARTBEAT_STATE
+    with _HEARTBEAT_LOCK:
+        _HEARTBEAT_STATE = (machine_state, instrument_state, message)
+        _write_heartbeat_files(*_HEARTBEAT_STATE)
+
+
+def _heartbeat_worker(stop_event: threading.Event) -> None:
+    """Refresh the last known state while the operator popup or operation blocks."""
+    while not stop_event.wait(HEARTBEAT_INTERVAL_S):
+        try:
+            with _HEARTBEAT_LOCK:
+                _write_heartbeat_files(*_HEARTBEAT_STATE)
+        except Exception:
+            logging.exception("Could not refresh station heartbeat")
 
 
 def process_instruction(instruction_path: Path) -> None:
@@ -182,9 +214,9 @@ def process_instruction(instruction_path: Path) -> None:
         missing = [key for key in required if not task.get(key)]
         if missing:
             raise ValueError(f"Missing required instruction field(s): {', '.join(missing)}")
-        if task.get("machine_id") not in (None, MACHINE_ID):
+        if task.get("machine_id") != MACHINE_ID:
             raise ValueError(f"Instruction targets {task.get('machine_id')}, not {MACHINE_ID}")
-        if task.get("instrument_id") not in (None, INSTRUMENT_ID):
+        if task.get("instrument_id") != INSTRUMENT_ID:
             raise ValueError(f"Instruction targets {task.get('instrument_id')}, not {INSTRUMENT_ID}")
 
         # Do not ask the operator to prepare a sample if the instrument is known
@@ -226,6 +258,14 @@ def main() -> None:
     inbox = SHARED_FOLDER / "instructions" / MACHINE_ID
     inbox.mkdir(parents=True, exist_ok=True)
     initialise()
+    heartbeat_stop = threading.Event()
+    heartbeat_thread = threading.Thread(
+        target=_heartbeat_worker,
+        args=(heartbeat_stop,),
+        name=f"{INSTRUMENT_ID}-heartbeat",
+        daemon=True,
+    )
+    heartbeat_thread.start()
     last_heartbeat = 0.0
     last_check = 0.0
     instrument_state, instrument_message = "unknown", "Not checked yet"
@@ -245,8 +285,9 @@ def main() -> None:
                 publish_heartbeats("online", instrument_state, instrument_message)
                 last_heartbeat = now
             tasks = sorted(inbox.glob("task-*.json"))
-            if tasks:
-                process_instruction(tasks[0])
+            target_tasks = [path for path in tasks if instruction_targets_station(path)]
+            if target_tasks:
+                process_instruction(target_tasks[0])
                 # refresh immediately after task, then continue polling
                 last_heartbeat = 0.0
             else:
@@ -254,6 +295,8 @@ def main() -> None:
     except KeyboardInterrupt:
         logging.info("Station stopping")
     finally:
+        heartbeat_stop.set()
+        heartbeat_thread.join(timeout=HEARTBEAT_INTERVAL_S + 1.0)
         try:
             publish_heartbeats("offline", "offline", "Station stopped")
         finally:

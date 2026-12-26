@@ -9,6 +9,62 @@ def test_health():
     assert response.json()["status"] == "ok"
 
 
+def test_password_hash_is_salted_and_verified():
+    from app.core.auth import hash_password, verify_password
+
+    first_hash = hash_password("SDL")
+    second_hash = hash_password("SDL")
+
+    assert first_hash != second_hash
+    assert verify_password("SDL", first_hash)
+    assert not verify_password("wrong", first_hash)
+
+
+def test_local_sdl_login_protects_api_and_records_actions():
+    from fastapi.testclient import TestClient
+    from app.database.session import SessionLocal
+    from app.models import AuditLog
+
+    with TestClient(app) as test_client:
+        assert test_client.get("/api/v1/health").status_code == 200
+        assert test_client.get("/api/v1/machines").status_code == 401
+        assert test_client.post(
+            "/api/v1/auth/login",
+            json={"username": "SDL", "password": "not-the-password"},
+        ).status_code == 401
+
+        response = test_client.post(
+            "/api/v1/auth/login",
+            json={"username": "SDL", "password": "SDL"},
+        )
+        assert response.status_code == 200
+        assert response.json()["user"]["username"] == "SDL"
+        assert "httponly" in response.headers.get("set-cookie", "").lower()
+        assert test_client.get("/api/v1/auth/me").status_code == 200
+        assert test_client.get("/api/v1/machines").status_code == 200
+        assert test_client.post("/api/v1/experiments/NO_SUCH_EXPERIMENT/start").status_code == 404
+
+        db = SessionLocal()
+        try:
+            audit = (
+                db.query(AuditLog)
+                .filter_by(
+                    username="SDL",
+                    method="POST",
+                    path="/api/v1/experiments/NO_SUCH_EXPERIMENT/start",
+                )
+                .order_by(AuditLog.id.desc())
+                .first()
+            )
+            assert audit is not None
+            assert audit.status_code == 404
+        finally:
+            db.close()
+
+        assert test_client.post("/api/v1/auth/logout").status_code == 200
+        assert test_client.get("/api/v1/machines").status_code == 401
+
+
 def test_campaign_manager_thorlabs_camera_schema_builds_station_step():
     from app.services_orchestration import parse_experiment_yaml
 
@@ -206,7 +262,7 @@ def test_pending_and_blocked_tasks_also_reserve_instrument():
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db)
-        for status in ("pending", "waiting_for_operator", "running", "blocked"):
+        for status in ("waiting_for_station", "pending", "waiting_for_operator", "running", "blocked"):
             db.query(Task).delete()
             _add_reservation_test_task(db, machine.id, "RAMAN", status, f"task-{status}")
             assert not _instrument_is_available(db, "RAMAN", machine.id)
@@ -294,6 +350,88 @@ characterization: []
 
 
 
+def test_create_next_task_waits_for_station_heartbeat_then_issues(monkeypatch, tmp_path):
+    from app import services_orchestration as orchestration
+    from app.models import Experiment, Instrument, Task
+
+    engine, db = _reservation_test_session()
+    try:
+        machine = _add_reservation_test_machine(db, "DEPOSITION-PC")
+        machine.is_online = False
+        instrument = Instrument(
+            instrument_id="SPUTTERING",
+            name="Sputtering",
+            status="offline",
+            is_alive=False,
+            machine_id=machine.id,
+        )
+        db.add(instrument)
+        db.flush()
+
+        config = {
+            "routes": {"sputtering": "DEPOSITION-PC"},
+            "operations": {"sputtering": "sputtering"},
+            "stations": {"DEPOSITION-PC": {"instruments": ["SPUTTERING"]}},
+            "settings": {"demo_mode_enabled": False},
+        }
+        monkeypatch.setattr(orchestration, "load_config", lambda: config)
+        monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
+        monkeypatch.setattr(orchestration, "OUTPUT_DIRECTORY", "data")
+        monkeypatch.setattr(orchestration, "INSTRUCTION_DIRECTORY", "instructions")
+        published = []
+        monkeypatch.setattr(
+            orchestration,
+            "_atomic_json",
+            lambda path, payload: published.append((path, payload)),
+        )
+
+        source_yaml = """\
+experiment_id: EXP_WAITING_FOR_STATION
+description: Waiting for station test
+materials: {}
+synthesis:
+  deposition:
+    enabled: true
+    method: sputtering
+  post_processing:
+    enabled: false
+characterization: []
+"""
+        experiment = Experiment(
+            experiment_id="EXP_WAITING_FOR_STATION",
+            name="Waiting for station",
+            status="running",
+            source_yaml=source_yaml,
+            data_path=str(tmp_path / "data" / "EXP_WAITING_FOR_STATION"),
+            current_step_index=0,
+        )
+        db.add(experiment)
+        db.flush()
+
+        # Empty output folders left by failed captures must not block a retry.
+        empty_output = orchestration._destination_path(
+            orchestration._task_output_destination(experiment, "deposition")
+        )
+        empty_output.mkdir(parents=True, exist_ok=True)
+
+        orchestration._create_next_task(db, experiment)
+        task = db.query(Task).filter_by(experiment_id=experiment.id).one()
+        assert task.status == "waiting_for_station"
+        assert published == []
+
+        machine.is_online = True
+        instrument.is_alive = True
+        instrument.status = "online"
+        orchestration._create_next_task(db, experiment)
+
+        assert task.status == "pending"
+        assert len(published) == 1
+        assert published[0][1]["instrument_id"] == "SPUTTERING"
+    finally:
+        db.close()
+        engine.dispose()
+
+
 def test_campaign_controls_apply_to_every_unfinished_experiment():
     from app.models import Campaign, Experiment
     from app.api.v1.endpoints.campaigns import (
@@ -353,7 +491,7 @@ def test_campaign_scheduler_pipelines_experiments_across_instruments(monkeypatch
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
     from app.database.session import Base
-    from app.models import Campaign, Experiment, Machine, Task
+    from app.models import Campaign, Experiment, Instrument, Machine, Task
     from app import services_orchestration as orchestration
 
     engine = create_engine("sqlite:///:memory:")
@@ -423,6 +561,28 @@ characterization:
             for index in (1, 2)
         ]
         db.add_all(experiments)
+        # This scheduling test exercises instrument contention with live stations.
+        for machine_id, instrument_id in (
+            ("DEPOSITION-PC", "SPUTTERING"),
+            ("RAMAN-PC", "RAMAN"),
+        ):
+            machine = Machine(
+                machine_id=machine_id,
+                name=machine_id,
+                status="online",
+                is_online=True,
+            )
+            db.add(machine)
+            db.flush()
+            db.add(
+                Instrument(
+                    instrument_id=instrument_id,
+                    name=instrument_id,
+                    status="online",
+                    is_alive=True,
+                    machine_id=machine.id,
+                )
+            )
         db.commit()
 
         # First tick: both experiments want SPUTTERING, so only the first may claim it.
@@ -575,6 +735,8 @@ def test_import_descriptive_campaign_and_experiment_paths_without_changing_runti
     monkeypatch.setattr(
         orchestration, "load_config", lambda: _campaign_import_test_config()
     )
+    # This test covers imported IDs and output naming, not heartbeat gating.
+    monkeypatch.setattr(orchestration, "_station_is_ready", lambda db, machine_id, instrument_id: True)
 
     published = []
     monkeypatch.setattr(
@@ -979,6 +1141,8 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
     monkeypatch.setattr(
         orchestration, "load_config", lambda: _campaign_import_test_config()
     )
+    # This test covers rerun data-root policy, not heartbeat gating.
+    monkeypatch.setattr(orchestration, "_station_is_ready", lambda db, machine_id, instrument_id: True)
 
     published = []
     monkeypatch.setattr(
@@ -1267,6 +1431,48 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
             .count()
             == 2
         )
+    finally:
+        db.close()
+        engine.dispose()
+
+
+
+def test_station_result_paths_are_mapped_to_task_output_files(monkeypatch, tmp_path):
+    import json
+    from app import services_orchestration as orchestration
+    from app.models import Task
+
+    engine, db = _reservation_test_session()
+    try:
+        task = Task(
+            task_id="task-result-paths",
+            name="ThorCam capture",
+            status="pending",
+            operation="camera.capture",
+        )
+        db.add(task)
+        db.flush()
+
+        status_file = tmp_path / "task-result-paths.json"
+        status_file.write_text(
+            json.dumps({
+                "task_id": "task-result-paths",
+                "status": "completed",
+                "result": {
+                    "image_path": "data/EXP_1/EXP_1_rgb/EXP_1_rgb.png",
+                    "metadata_path": "data/EXP_1/EXP_1_rgb/EXP_1_rgb_metadata.json",
+                },
+            }),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(orchestration, "_status_file", lambda _: status_file)
+
+        assert orchestration._sync_task_status(db, task)
+        assert task.status == "completed"
+        assert task.output_files == [
+            "data/EXP_1/EXP_1_rgb/EXP_1_rgb.png",
+            "data/EXP_1/EXP_1_rgb/EXP_1_rgb_metadata.json",
+        ]
     finally:
         db.close()
         engine.dispose()

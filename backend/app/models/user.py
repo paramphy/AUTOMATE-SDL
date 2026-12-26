@@ -8,5 +8,6 @@ class User(Base):
     display_name = Column(String(200), nullable=True)
     email = Column(String(255), unique=True, nullable=True)
     role = Column(String(30), nullable=False, default="researcher")
+    password_hash = Column(String(255), nullable=True)
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

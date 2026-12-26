@@ -51,4 +51,5 @@ HEARTBEAT_DIRECTORY = PATHS.get("heartbeat_directory", "heartbeat")
 OUTPUT_DIRECTORY = PATHS.get("output_directory", "data")
 
 HEARTBEAT_STALE_SECONDS = int(SETTINGS.get("heartbeat_stale_seconds", 45))
+HEARTBEAT_FUTURE_TOLERANCE_SECONDS = max(0, int(SETTINGS.get("heartbeat_future_tolerance_seconds", 5)))
 MONITOR_INTERVAL_SECONDS = float(SETTINGS.get("monitor_interval_seconds", 2))

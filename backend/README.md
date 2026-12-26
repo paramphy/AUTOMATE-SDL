@@ -22,6 +22,14 @@ paths:
 
 Change this path only if Campaign Manager stores campaign folders somewhere else.
 
+## Local login and API access
+
+The initial local account is user ID SDL with password SDL. The backend creates this account on first startup and stores a salted password hash in SQLite; it does not store the plain-text password in the database.
+
+The health check and POST /api/v1/auth/login are public. All operational API routers require the HTTP-only session cookie issued at login. Successful login and authenticated state-changing API requests are written to the audit_logs table. The signing key is generated at backend/data/auth_secret.key; preserve it with the local backend data.
+
+This is a single-user convenience login, not an internet-facing security system. Keep the backend port accessible only on the trusted laboratory network.
+
 ## Campaign import
 
 The backend expects the Campaign Manager output structure:

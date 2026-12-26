@@ -198,6 +198,17 @@ The default configuration includes the following technique-to-station routes:
 
 The configured `operations` values must match the operation names registered by the corresponding station agents.
 
+### Local Control Center login
+
+The initial local account is:
+
+- **User ID:** SDL
+- **Password:** SDL
+
+All operational API routes require an authenticated session. The health check and login endpoint remain public. The backend stores a salted password hash and issues an HTTP-only session cookie; authenticated state-changing API requests are recorded in the local SQLite audit_logs table.
+
+This is a deliberately minimal, single-user setup. The fixed default credentials are not suitable for an internet-facing or untrusted network. Keep port 8000 reachable only from the trusted laboratory network. The signing key is generated in backend/data/auth_secret.key and must be preserved with the local backend data.
+
 ### Settings page
 
 The Control Center Settings page is informational and read-only. It does not edit or reload configuration. Its displayed station and route information is a static frontend snapshot in `frontend/src/WorkspacePages.tsx`; keep that display in sync if the YAML configuration is changed.
@@ -237,6 +248,8 @@ Open the Control Center:
 [http://localhost:5173](http://localhost:5173)
 
 The Vite development server proxies `/api` requests to `http://127.0.0.1:8000`.
+
+Sign in with user ID SDL and password SDL. The first backend startup creates the local account. Use this fixed default only on a trusted laboratory network; do not expose port 8000 to the public internet.
 
 For a laboratory installation, use the laboratory's approved method to keep the backend and frontend processes running. The commands above are the development-server startup instructions; they do not configure a Windows service or scheduled task.
 
@@ -312,7 +325,9 @@ Orchestration/
         └── <RUNTIME_EXPERIMENT_ID>_<TECHNIQUE>/
 ```
 
-The orchestrator publishes task instruction JSON files under `instructions/<MACHINE_ID>/`. Station agents read their own instruction folder and publish task status JSON files under `status/<MACHINE_ID>/`.
+The orchestrator publishes task instruction JSON files under instructions/<MACHINE_ID>/. Each station agent checks both machine_id and instrument_id in an instruction before claiming it, so multiple agents on one PC cannot consume each other's tasks. Agents publish task status JSON files under status/<MACHINE_ID>/.
+
+When a target station or instrument has no fresh heartbeat, the task remains visible as waiting_for_station. Once both machine and instrument heartbeats are fresh, the orchestrator publishes the instruction. Station agents refresh heartbeat files from a background thread while operator dialogs or instrument operations block the main loop.
 
 Station agents do not connect to the Control Center database or API. The shared-folder protocol is their communication channel.
 
@@ -467,9 +482,11 @@ Interactive API documentation is available at `http://localhost:8000/docs`.
 
 The main endpoints include:
 
-- `GET /api/v1/health`
-- `GET /api/v1/data/nomad-manifests`
-- `GET /api/v1/data/nomad-health`
+- `GET /api/v1/health` (public)
+- `POST /api/v1/auth/login` (public)
+- `GET /api/v1/auth/me` and `POST /api/v1/auth/logout` (authenticated)
+- `GET /api/v1/data/nomad-manifests` (authenticated)
+- `GET /api/v1/data/nomad-health` (authenticated)
 - `GET /api/v1/machines`
 - `GET /api/v1/instruments`
 - `GET /api/v1/experiments?offset=0&limit=10`

@@ -15,6 +15,7 @@ COLUMNS = {
         "current_step_index": "INTEGER NOT NULL DEFAULT 0", "retry_step_index": "INTEGER",
     },
     "instruments": {"is_alive": "BOOLEAN", "last_heartbeat": "DATETIME", "heartbeat_message": "TEXT"},
+    "users": {"password_hash": "VARCHAR(255)"},
     "tasks": {
         "task_id": "VARCHAR(120)", "step_id": "VARCHAR(120)", "instrument_id": "VARCHAR(100)", "operation": "VARCHAR(120)",
         "parameters": "JSON", "destination": "TEXT", "output_files": "JSON", "error": "TEXT",

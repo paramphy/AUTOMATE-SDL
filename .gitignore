@@ -16,3 +16,4 @@ dist/
 !.env.example
 backend\demo_shared\*
 runtime/*
+backend/data/auth_secret.key

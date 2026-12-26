@@ -20,8 +20,9 @@ paths:
 
 settings:
   heartbeat_stale_seconds: 45
+  heartbeat_future_tolerance_seconds: 5
   monitor_interval_seconds: 2
-  demo_mode_enabled: true
+  demo_mode_enabled: false
 
 # Match this URL to nomad.base_url used by the NOMAD Experiment Watcher.
 # Change it if the API backend runs on a different host or the NOMAD service moves.
