@@ -20,7 +20,7 @@ from typing import Any
 # ---------------------------- Station configuration -------------------------
 MACHINE_ID = "DEMO-PC"
 INSTRUMENT_ID = "PI-DEMO"
-SHARED_FOLDER = Path(r"sdl_station_starter\instructions\DEMO-PC")  # Must be the same as in orchestration_config.yaml
+SHARED_FOLDER = Path(r"\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration")  # Shared root; override for a local demo.
 POLL_INTERVAL_S = 2.0
 HEARTBEAT_INTERVAL_S = 10.0
 INSTRUMENT_CHECK_INTERVAL_S = 60.0

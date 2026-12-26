@@ -11,6 +11,7 @@ from app.services_orchestration import (
     resolve_output_conflict,
     SHARED_ROOT,
     utcnow,
+    cancel_unissued_task,
 )
 
 router = APIRouter()
@@ -139,6 +140,13 @@ def _stop_standalone_experiment(e: Experiment, db: Session):
             message="Operator stopped the experiment without replacing the existing output.",
         ))
         e.retry_step_index = max(0, e.current_step_index - 1)
+    else:
+        cancel_unissued_task(
+            db,
+            latest,
+            "unissued_task_cancelled_by_experiment_stop",
+            "Experiment stopped before this task was published to a station.",
+        )
     e.status = "stopped"
     e.control_command = "stop"
 

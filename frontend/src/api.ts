@@ -7,6 +7,9 @@ async function request<T>(path:string,options:RequestInit={}):Promise<T>{
   } catch {
     throw new Error('Cannot reach FastAPI. Check that the backend is running.')
   }
+  if(response.status===401 && path!=='/api/v1/auth/login'){
+    window.dispatchEvent(new Event('sdl:unauthorized'))
+  }
   if(!response.ok){
     let message=await response.text()
     try {const parsed=JSON.parse(message);message=parsed.detail||message}catch{}
@@ -17,7 +20,10 @@ async function request<T>(path:string,options:RequestInit={}):Promise<T>{
 
 export const api={
   login:(username:string,password:string)=>request<{user:SessionUser}>('/api/v1/auth/login',{method:'POST',body:JSON.stringify({username,password})}),
+  setupStatus:()=>request<{setup_required:boolean}>('/api/v1/auth/setup-status'),
+  setup:(username:string,password:string,display_name?:string)=>request<{user:SessionUser}>('/api/v1/auth/setup',{method:'POST',body:JSON.stringify({username,password,display_name})}),
   currentUser:()=>request<{user:SessionUser}>('/api/v1/auth/me'),
+  changePassword:(current_password:string,new_password:string)=>request<{message:string;user:SessionUser}>('/api/v1/auth/change-password',{method:'POST',body:JSON.stringify({current_password,new_password})}),
   logout:()=>request<{message:string}>('/api/v1/auth/logout',{method:'POST'}),
   health:()=>request<Health>('/api/v1/health'),
   nomadManifests:()=>request<NomadManifestResponse>('/api/v1/data/nomad-manifests'),
@@ -29,6 +35,7 @@ export const api={
   campaignFolders:()=>request<CampaignFolder[]>('/api/v1/campaigns/folders'),
   campaignExperiments:(id:string,offset=0,limit=10)=>request<CampaignExperimentsPage>(`/api/v1/campaigns/${encodeURIComponent(id)}/experiments?offset=${offset}&limit=${limit}`),
   tasks:()=>request<Task[]>('/api/v1/tasks'),
+  markTaskFailed:(taskId:string,note:string)=>request<{task_id:string;status:string;message:string}>(`/api/v1/tasks/${encodeURIComponent(taskId)}/mark-failed`,{method:'POST',body:JSON.stringify({instrument_checked:true,note})}),
   importCampaign:(campaign_folder:string,output_policy:'new_folder'|'replace_existing'='new_folder')=>request<Campaign>('/api/v1/campaigns/import',{method:'POST',body:JSON.stringify({campaign_folder,output_policy})}),
   campaignStart:(id:string)=>request<Campaign>(`/api/v1/campaigns/${encodeURIComponent(id)}/start`,{method:'POST'}),
   campaignPause:(id:string)=>request<Campaign>(`/api/v1/campaigns/${encodeURIComponent(id)}/pause`,{method:'POST'}),

@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json, uuid, os, logging
+import json, uuid, os, logging, re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any
@@ -27,7 +27,7 @@ def _normal(s: str) -> str:
     return ''.join(c.lower() if c.isalnum() else '_' for c in s).strip('_')
 
 
-ACTIVE_TASK_STATUSES = ('waiting_for_station', 'pending', 'waiting_for_operator', 'running', 'blocked')
+ACTIVE_TASK_STATUSES = ('waiting_for_station', 'dispatch_pending', 'dispatching', 'pending', 'waiting_for_operator', 'running', 'blocked')
 
 
 def _station_is_ready(db: Session, machine_id: str, instrument_id: str | None) -> bool:
@@ -81,20 +81,50 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
     synthesis=doc.get('synthesis', {})
     dep=synthesis.get('deposition') or {}
     if dep.get('enabled'):
-        machine=routes.get('sputtering', 'DEPOSITION-PC')
-        method=str(dep.get('method') or 'sputtering')
-        params={'materials':materials, 'deposition':dep}
-        steps.append({'step_id':'DEPOSITION','name':f"Deposition ({method})",'machine_id':machine,'operation':operation_names.get('sputtering', _normal(method)),'parameters':params})
-    post=synthesis.get('post_processing') or {}
+        method = str(dep.get('method') or 'sputtering').strip()
+        method_key = _normal(method)
+        machine = routes.get(method_key)
+        operation = operation_names.get(method_key)
+        if not machine or not operation:
+            raise ValueError(
+                f"Deposition method '{method}' is not fully configured. Add both "
+                f"routes.{method_key} and operations.{method_key} to orchestration_config.yaml."
+            )
+        params = {'materials': materials, 'deposition': dep}
+        steps.append({
+            'step_id': 'DEPOSITION',
+            'name': f"Deposition ({method})",
+            'machine_id': machine,
+            'operation': operation,
+            'parameters': params,
+        })
+    post = synthesis.get('post_processing') or {}
     if post.get('enabled'):
-        method=str(post.get('method') or 'post_processing')
-        machine=routes.get(_normal(method), routes.get('sulfurization','SULFURIZATION-PC'))
-        steps.append({'step_id':'POST_PROCESSING','name':f"Post-processing ({method})",'machine_id':machine,'operation':operation_names.get('sulfurization', _normal(method)),'parameters':{'materials':materials,'post_processing':post}})
+        method = str(post.get('method') or '').strip()
+        method_key = _normal(method)
+        machine = routes.get(method_key)
+        operation = operation_names.get(method_key)
+        if not method or not machine or not operation:
+            raise ValueError(
+                f"Post-processing method '{method or '(empty)'}' is not fully configured. "
+                f"Add both routes.{method_key or '<method>'} and "
+                f"operations.{method_key or '<method>'} to orchestration_config.yaml."
+            )
+        steps.append({
+            'step_id': 'POST_PROCESSING',
+            'name': f"Post-processing ({method})",
+            'machine_id': machine,
+            'operation': operation,
+            'parameters': {'materials': materials, 'post_processing': post},
+        })
+    technique_occurrences: dict[str, int] = {}
     for item in doc.get('characterization') or []:
         if not item or not item.get('enabled', True): continue
         technique=str(item.get('technique') or '').strip()
         if not technique: continue
         key=_normal(technique)
+        technique_occurrences[key] = technique_occurrences.get(key, 0) + 1
+        occurrence = technique_occurrences[key]
         route_key = 'thorcam' if key == 'thorlabs_camera' else key
         demo_machine_override = (
             item.get('machine_id')
@@ -114,17 +144,27 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
             if doc.get('measurement_coordinates') is not None: params['measurement_coordinates']=doc.get('measurement_coordinates')
         # Keep the instrument/technique type separate from a measurement mode
         # or user-facing experiment name. This controls the shared data folder suffix.
-        experiment_type = str(
+        base_experiment_type = str(
             item.get('experiment_type') or
             ('rgb' if key in ('thorcam', 'thorlabs_camera') else technique.lower())
+        )
+        # Repeated techniques need distinct output folders as well as distinct
+        # task step IDs. Keep the first occurrence backward compatible.
+        experiment_type = (
+            base_experiment_type if occurrence == 1
+            else f"{base_experiment_type}_{occurrence:02d}"
         )
         experiment_name = (
             item.get('experiment_name') or item.get('name') or
             doc.get('experiment_name') or experiment_type
         )
+        step_id = key.upper() if occurrence == 1 else f"{key.upper()}_{occurrence:02d}"
+        step_name = f"{technique.replace('_',' ').title()} characterization"
+        if occurrence > 1:
+            step_name += f" ({occurrence})"
         steps.append({
-            'step_id':key.upper(),
-            'name':f"{technique.replace('_',' ').title()} characterization",
+            'step_id':step_id,
+            'name':step_name,
             'machine_id':machine,
             'instrument_id':item.get('instrument_id'),
             'experiment_type':experiment_type,
@@ -140,7 +180,13 @@ def parse_experiment_yaml(text: str):
     doc=yaml.safe_load(text)
     if not isinstance(doc, dict): raise ValueError('Experiment YAML must contain a mapping at its root.')
     experiment_id=str(doc.get('experiment_id') or '').strip()
-    if not experiment_id: raise ValueError('experiment_id is required in the YAML.')
+    if not experiment_id:
+        raise ValueError('experiment_id is required in the YAML.')
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,139}", experiment_id):
+        raise ValueError(
+            "experiment_id must start with a letter or digit and contain only "
+            "letters, digits, hyphens, or underscores (maximum 140 characters)."
+        )
     steps=build_steps(doc)
     if not steps: raise ValueError('The experiment contains no enabled deposition, post-processing or characterization steps.')
     return doc, steps
@@ -359,13 +405,115 @@ def _instruction_payload(exp: Experiment, task: Task) -> dict:
 
 
 def _publish_task_instruction(db: Session, exp: Experiment, task: Task) -> None:
+    """Publish one already-committed task instruction using its stable task ID."""
     instruction_path = _instruction_file(task)
-    if instruction_path.exists():
-        raise FileExistsError(
-            f"Instruction file already exists for task {task.task_id}: {instruction_path}"
+    if not instruction_path.exists():
+        _atomic_json(instruction_path, _instruction_payload(exp, task))
+    _event(
+        db,
+        task,
+        "issued",
+        "Task instruction published; awaiting station execution/sample confirmation.",
+    )
+
+
+def _dispatch_pending_instructions() -> None:
+    """Recoverably publish committed dispatch intents after the scheduler transaction.
+
+    A crash after writing the file is safe: the next cycle finds the same task's
+    instruction, claimed file, or status file and never creates a second task ID.
+    """
+    db = SessionLocal()
+    try:
+        pending_tasks = (
+            db.query(Task)
+            .filter(Task.status.in_(("dispatch_pending", "dispatching")))
+            .order_by(Task.id.asc())
+            .all()
         )
-    _atomic_json(instruction_path, _instruction_payload(exp, task))
-    _event(db, task, "issued", "Task instruction published; awaiting station execution/sample confirmation.")
+        for task in pending_tasks:
+            try:
+                # Claim dispatch with a compare-and-set transaction. Stop can
+                # cancel dispatch_pending, or this claim can win; it cannot
+                # race the file publication while both believe they own it.
+                if task.status == "dispatch_pending":
+                    claimed = (
+                        db.query(Task)
+                        .filter_by(id=task.id, status="dispatch_pending")
+                        .update({"status": "dispatching"}, synchronize_session=False)
+                    )
+                    db.commit()
+                    if claimed != 1:
+                        continue
+                    task = db.query(Task).filter_by(id=task.id).one()
+
+                exp = db.query(Experiment).filter_by(id=task.experiment_id).first()
+                if exp is None:
+                    task.status = "failed"
+                    task.completed_at = utcnow()
+                    task.error = "Cannot dispatch task: owning experiment no longer exists."
+                    _event(db, task, "dispatch_failed", task.error)
+                    db.commit()
+                    continue
+
+                instruction_path = _instruction_file(task)
+                claimed_path = instruction_path.with_name(instruction_path.name + ".claimed")
+                status_path = _status_file(task)
+
+                if status_path.exists():
+                    _sync_task_status(db, task)
+                    if task.status == "dispatch_pending":
+                        task.status = "pending"
+                    _event(
+                        db,
+                        task,
+                        "dispatch_reconciled",
+                        "A station status file already exists; instruction was not republished.",
+                    )
+                elif claimed_path.exists():
+                    task.status = "pending"
+                    _event(
+                        db,
+                        task,
+                        "dispatch_reconciled",
+                        "A station claimed file already exists; instruction was not republished.",
+                    )
+                elif instruction_path.exists():
+                    task.status = "pending"
+                    _event(
+                        db,
+                        task,
+                        "dispatch_reconciled",
+                        "The existing instruction file was retained; it was not overwritten.",
+                    )
+                else:
+                    _publish_task_instruction(db, exp, task)
+                    task.status = "pending"
+
+                db.commit()
+            except Exception:
+                db.rollback()
+                logging.exception(
+                    "Could not publish/reconcile dispatch for task %s; it will be retried with the same ID",
+                    task.task_id,
+                )
+    finally:
+        db.close()
+
+
+def cancel_unissued_task(db: Session, task: Task | None, event_type: str, message: str) -> bool:
+    """Cancel a queued task only when no instruction has reached shared storage."""
+    if task is None or task.status not in {"waiting_for_station", "dispatch_pending"}:
+        return False
+    instruction_path = _instruction_file(task)
+    claimed_path = instruction_path.with_name(instruction_path.name + ".claimed")
+    status_path = _status_file(task)
+    if instruction_path.exists() or claimed_path.exists() or status_path.exists():
+        return False
+    task.status = "cancelled"
+    task.completed_at = utcnow()
+    _event(db, task, event_type, message)
+    return True
 
 
 def resolve_output_conflict(db: Session, exp: Experiment, decision: str) -> Task:
@@ -410,13 +558,13 @@ def resolve_output_conflict(db: Session, exp: Experiment, decision: str) -> Task
         destination.rename(backup_path)
 
     try:
-        task.status = "pending"
+        # Keep dispatch in the database transaction. The monitoring loop will
+        # publish it only after the transaction commits.
+        task.status = "dispatch_pending"
         task.error = None
         task.started_at = None
         task.completed_at = None
-        _publish_task_instruction(db, exp, task)
     except Exception:
-        # Restore the original folder if the task could not be safely re-issued.
         task.status = "waiting_for_operator"
         task.error = f"{OUTPUT_CONFLICT_PREFIX}{destination}"
         if backup_path is not None and backup_path.exists() and not destination.exists():
@@ -635,6 +783,27 @@ def _apply_heartbeat(db: Session):
         # a live agent with an unavailable camera into an "offline" instrument.
         instrument.status = _instrument_status(alive, state, fresh, ts is not None)
 
+    # An instrument agent heartbeat also proves that its host process is alive.
+    # This prevents one instrument agent (for example ThorCam) from being the
+    # single point of failure for the shared machine heartbeat.
+    for machine in db.query(Machine).all():
+        live_instruments = [
+            instrument for instrument in machine.instruments
+            if instrument.is_alive is True
+        ]
+        if live_instruments:
+            machine.is_online = True
+            machine.status = "online"
+            latest = max(
+                (_parse_dt(item.last_heartbeat) for item in live_instruments if item.last_heartbeat),
+                default=None,
+            )
+            if latest and (
+                not machine.last_heartbeat
+                or latest > _parse_dt(machine.last_heartbeat)
+            ):
+                machine.last_heartbeat = latest
+
 def _sync_task_status(db: Session, task: Task):
     path=_status_file(task); data=_read_json(path)
     if not data or data.get('task_id') != task.task_id: return False
@@ -642,7 +811,7 @@ def _sync_task_status(db: Session, task: Task):
     # Stations currently publish task lifecycle under "status"; accept both
     # "state" (legacy/future protocol) and "status" to keep the file contract compatible.
     state=str(data.get('state') or data.get('status') or '').strip().lower()
-    if state not in {'waiting_for_station','pending','waiting_for_operator','running','blocked','completed','failed','cancelled'}: return False
+    if state not in {'waiting_for_station','dispatch_pending','dispatching','pending','waiting_for_operator','running','blocked','completed','failed','cancelled'}: return False
     # A task attempt is immutable once terminal. This prevents a stale status
     # file from resurrecting an attempt after the operator has retried or skipped it.
     if task.status in {'completed', 'failed', 'cancelled'} and state != task.status:
@@ -678,15 +847,23 @@ def _create_next_task(db: Session, exp: Experiment):
         return
     doc, steps = parse_experiment_yaml(exp.source_yaml or "")
     existing = db.query(Task).filter(Task.experiment_id == exp.id).order_by(Task.id).all()
-    if existing and existing[-1].status == "waiting_for_station":
+    if existing and existing[-1].status in {"waiting_for_station", "dispatch_pending", "dispatching"}:
         waiting_task = existing[-1]
-        if _station_is_ready(db, waiting_task.machine.machine_id if waiting_task.machine else "", waiting_task.instrument_id):
-            instruction_path = _instruction_file(waiting_task)
-            waiting_task.status = "pending"
-            if not instruction_path.exists():
-                _publish_task_instruction(db, exp, waiting_task)
-            else:
-                _event(db, waiting_task, "issued_recovered", "Existing instruction file found; task is now pending station pickup.")
+        if (
+            waiting_task.status == "waiting_for_station"
+            and _station_is_ready(
+                db,
+                waiting_task.machine.machine_id if waiting_task.machine else "",
+                waiting_task.instrument_id,
+            )
+        ):
+            waiting_task.status = "dispatch_pending"
+            _event(
+                db,
+                waiting_task,
+                "station_ready",
+                "Station heartbeat is ready; dispatch intent committed for publication.",
+            )
         return
 
     if exp.retry_step_index is not None:
@@ -773,7 +950,10 @@ def _create_next_task(db: Session, exp: Experiment):
         operation=step["operation"],
         parameters=parameters,
         destination=destination,
-        status="waiting_for_operator" if output_exists else ("pending" if station_ready else "waiting_for_station"),
+        status=(
+            "waiting_for_operator" if output_exists
+            else ("dispatch_pending" if station_ready else "waiting_for_station")
+        ),
         error=f"{OUTPUT_CONFLICT_PREFIX}{destination_path}" if output_exists else None,
         machine_id=machine.id,
         instrument_id=instrument_id,
@@ -793,10 +973,20 @@ def _create_next_task(db: Session, exp: Experiment):
             exp.campaign.current_experiment_id = exp.experiment_id
         return
 
-    if station_ready:
-        _publish_task_instruction(db, exp, task)
+    if not station_ready:
+        _event(
+            db,
+            task,
+            "waiting_for_station",
+            "Task queued but not issued because the target station or instrument has no fresh heartbeat.",
+        )
     else:
-        _event(db, task, "waiting_for_station", "Task queued but not issued because the target station or instrument has no fresh heartbeat.")
+        _event(
+            db,
+            task,
+            "dispatch_pending",
+            "Task and dispatch intent will be committed before publishing the station instruction.",
+        )
 
 def _refresh_demo_heartbeats():
     if not load_config().get('settings', {}).get('demo_mode_enabled', False): return
@@ -823,6 +1013,23 @@ def _select_campaign_current(campaign: Campaign, ordered: list[Experiment]):
         )
     campaign.current_experiment_id = current.experiment_id if current else None
     return current
+
+
+def _safe_create_next_task(db: Session, exp: Experiment) -> bool:
+    """Keep one malformed experiment from rolling back unrelated scheduling."""
+    try:
+        with db.begin_nested():
+            _create_next_task(db, exp)
+        return True
+    except Exception as exc:
+        logging.exception(
+            "Scheduler isolated experiment %s after a workflow error: %s",
+            exp.experiment_id,
+            exc,
+        )
+        exp.status = "needs_attention"
+        exp.control_command = "scheduler_error"
+        return False
 
 
 def _campaign_failed_experiment(db: Session, ordered: list[Experiment]):
@@ -893,7 +1100,10 @@ def orchestration_tick():
                 if exp.status in ('queued', 'ready', 'planned'):
                     exp.status = 'running'
                 if exp.status == 'running':
-                    _create_next_task(db, exp)
+                    if not _safe_create_next_task(db, exp):
+                        campaign.status = "needs_attention"
+                        campaign.current_experiment_id = exp.experiment_id
+                        break
                 # A conflict discovered during this tick is an operator gate for
                 # the whole campaign. Do not issue later experiment tasks in this tick.
                 if campaign.status == 'needs_attention':
@@ -914,8 +1124,9 @@ def orchestration_tick():
                 if latest and latest.status in ('failed', 'blocked', 'cancelled') and exp.retry_step_index is None:
                     exp.status = 'needs_attention'
                 else:
-                    _create_next_task(db, exp)
+                    _safe_create_next_task(db, exp)
         db.commit()
+        _dispatch_pending_instructions()
         _update_all_experiment_progress(db)
     except Exception:
         db.rollback(); raise

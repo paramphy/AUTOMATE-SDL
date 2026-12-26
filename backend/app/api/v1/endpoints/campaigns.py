@@ -19,6 +19,8 @@ from app.services_orchestration import (
     output_conflict_message,
     parse_experiment_yaml,
     resolve_output_conflict,
+    cancel_unissued_task,
+    utcnow,
 )
 from app.core.config import APP_CONFIG, OUTPUT_DIRECTORY
 
@@ -732,12 +734,20 @@ def stop_campaign(campaign_id: str, db: Session = Depends(get_db)):
         # it so its temporary instrument reservation is released on Stop.
         if is_output_conflict_task(latest_task):
             latest_task.status = "cancelled"
+            latest_task.completed_at = utcnow()
             exp.retry_step_index = max(0, exp.current_step_index - 1)
             db.add(TaskEvent(
                 task_id=latest_task.id,
                 event_type="output_conflict_cancelled_by_campaign_stop",
                 message="Campaign stopped before the operator resolved the existing-output prompt.",
             ))
+        else:
+            cancel_unissued_task(
+                db,
+                latest_task,
+                "unissued_task_cancelled_by_campaign_stop",
+                "Campaign stopped before this task was published to a station.",
+            )
         exp.status = "stopped"
         exp.control_command = "stop"
     campaign.current_experiment_id = None

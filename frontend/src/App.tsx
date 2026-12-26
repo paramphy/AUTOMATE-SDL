@@ -322,6 +322,31 @@ function WorkspaceApp({user,onLogout}:{user:SessionUser;onLogout:()=>void}){
   finally{setBusyAction('')}
  }
 
+ async function changePassword(){
+  const current=window.prompt('Enter your current password:')
+  if(current===null)return
+  const next=window.prompt('Choose a new password (at least 12 characters):')
+  if(next===null)return
+  const confirmation=window.prompt('Re-enter the new password:')
+  if(confirmation===null)return
+  if(next!==confirmation){setNotice('The new passwords do not match.');return}
+  setBusyAction('change-password');setNotice('')
+  try{await api.changePassword(current,next);setNotice('Password changed successfully.')}
+  catch(err){setNotice(err instanceof Error?err.message:'Could not change password.')}
+  finally{setBusyAction('')}
+ }
+
+ async function markTaskFailed(taskId:string){
+  const checked=window.confirm('Before continuing, physically inspect the instrument and confirm that it is no longer executing this task. The action is unsafe while the instrument may still be running. Have you completed that check?')
+  if(!checked)return
+  const note=window.prompt('Record what you inspected and why this task is being marked failed:')
+  if(!note?.trim())return
+  setBusyAction(taskId+':mark-failed');setNotice('')
+  try{await api.markTaskFailed(taskId,note.trim());setNotice('Task marked failed and its reservation released. Review the instrument before retrying.');await load()}
+  catch(err){setNotice(err instanceof Error?err.message:'Could not mark the task failed.')}
+  finally{setBusyAction('')}
+ }
+
  async function standaloneRetry(id:string){
   setBusyAction(id+':retry');setNotice('')
   try{await api.retry(id);setNotice('Retry requested. A new task attempt will be created.');await load()}
@@ -351,7 +376,7 @@ function WorkspaceApp({user,onLogout}:{user:SessionUser;onLogout:()=>void}){
     await api.experimentOutputConflict(conflict.experiment_id,decision)
    }
    setOutputConflict(null)
-   setNotice(decision==='replace'?'Previous output moved to a backup folder. The task has been issued.':'Experiment stopped without overwriting its existing output.')
+   setNotice(decision==='replace'?'Previous output moved to a backup folder. The task is queued for dispatch to the station.':'Experiment stopped without overwriting its existing output.')
    await load()
    if(conflict.campaign_id&&selectedCampaign===conflict.campaign_id)await loadCampaignPage(conflict.campaign_id,campaignOffset)
   }catch(err){setNotice(err instanceof Error?err.message:'Could not resolve output conflict.')}
@@ -403,7 +428,7 @@ function WorkspaceApp({user,onLogout}:{user:SessionUser;onLogout:()=>void}){
    <div className="sidefoot">● <span>Platform online</span><small>v0.5.0</small></div>
   </aside>
   <main>
-   <header><button className="mobile" onClick={()=>setMobile(!mobile)}><Menu/></button><div><small>AUTOMATE SDL / Laboratory workspace</small><h1>{title}</h1></div><div className="topright"><span className="api-dot">● {error?'API unavailable':loading?'Connecting':'API connected'}</span><button onClick={()=>void load()} title="Refresh"><RefreshCw size={17}/></button><button className="signout-button" onClick={onLogout}>Sign out</button><b className="avatar">{user.username}</b></div></header>
+   <header><button className="mobile" onClick={()=>setMobile(!mobile)}><Menu/></button><div><small>AUTOMATE SDL / Laboratory workspace</small><h1>{title}</h1></div><div className="topright"><span className="api-dot">● {error?'API unavailable':loading?'Connecting':'API connected'}</span><button onClick={()=>void load()} title="Refresh"><RefreshCw size={17}/></button><button className="signout-button" disabled={busyAction==='change-password'} onClick={()=>void changePassword()}>Change password</button><button className="signout-button" onClick={onLogout}>Sign out</button><b className="avatar">{user.username}</b></div></header>
    <section className="content">
     {loading?<div className="loading">Connecting to AUTOMATE SDL…</div>:<>
      {error&&<div className="error refresh-error"><AlertCircle/><div><b>Could not refresh live data</b><p>{error}</p></div><button onClick={()=>void load()}>Retry</button></div>}
@@ -539,7 +564,7 @@ function WorkspaceApp({user,onLogout}:{user:SessionUser;onLogout:()=>void}){
       </>}/>
       <Route path="/tasks" element={<>
        <PageHeading title="Tasks & queue" description="Individual instrument operations and their station-reported status." aside={<Pill value={tasks.length+' tasks'}/>}/>
-       <section className="panel"><table><thead><tr><th>Task</th><th>Experiment</th><th>Station</th><th>Operation</th><th>Status</th><th>Created</th></tr></thead><tbody>{tasks.map(t=><tr key={t.task_id}><td><b>{t.task_id}</b><small>{t.name}</small></td><td>{t.experiment_id||'—'}</td><td>{t.machine_id||'—'}</td><td>{t.operation||'—'}</td><td><Pill value={niceStatus(t.status)}/></td><td>{heartbeat(t.created_at)}</td></tr>)}</tbody></table>{!tasks.length&&<Empty>No tasks have been issued.</Empty>}</section>
+       <section className="panel"><table><thead><tr><th>Task</th><th>Experiment</th><th>Station</th><th>Operation</th><th>Status</th><th>Created</th><th>Recovery</th></tr></thead><tbody>{tasks.map(t=><tr key={t.task_id}><td><b>{t.task_id}</b><small>{t.name}</small></td><td>{t.experiment_id||'—'}</td><td>{t.machine_id||'—'}<small>{t.instrument_id||'Instrument unknown'}</small></td><td>{t.operation||'—'}</td><td><Pill value={niceStatus(t.status)}/></td><td>{heartbeat(t.created_at)}</td><td>{normalized(t.status)==='running'?<button className="action danger" disabled={busyAction===t.task_id+':mark-failed'} onClick={()=>void markTaskFailed(t.task_id)}>{busyAction===t.task_id+':mark-failed'?'Updating…':'Mark failed'}</button>:'—'}</td></tr>)}</tbody></table>{!tasks.length&&<Empty>No tasks have been issued.</Empty>}</section>
       </>}/>
       <Route path="/data" element={<DataPage/>}/>
       <Route path="/settings" element={<SettingsPage/>}/>
@@ -553,9 +578,10 @@ function WorkspaceApp({user,onLogout}:{user:SessionUser;onLogout:()=>void}){
 }
 
 
-function LoginPage({onLogin}:{onLogin:(user:SessionUser)=>void}){
+function LoginPage({onLogin,setupRequired}:{onLogin:(user:SessionUser)=>void;setupRequired:boolean}){
  const [username,setUsername]=useState('SDL')
  const [password,setPassword]=useState('')
+ const [passwordConfirmation,setPasswordConfirmation]=useState('')
  const [busy,setBusy]=useState(false)
  const [error,setError]=useState('')
 
@@ -564,7 +590,10 @@ function LoginPage({onLogin}:{onLogin:(user:SessionUser)=>void}){
   setBusy(true)
   setError('')
   try{
-   const result=await api.login(username.trim(),password)
+   if(setupRequired && password!==passwordConfirmation){setError('The passwords do not match.');return}
+   const result=setupRequired
+    ?await api.setup(username.trim(),password,username.trim())
+    :await api.login(username.trim(),password)
    onLogin(result.user)
   }catch(err){
    setError(err instanceof Error?err.message:'Login failed.')
@@ -578,14 +607,15 @@ function LoginPage({onLogin}:{onLogin:(user:SessionUser)=>void}){
    <div className="auth-brand-mark"><Activity size={22}/></div>
    <p className="auth-eyebrow">LABORATORY AUTOMATION</p>
    <h1>AUTOMATE SDL</h1>
-   <p className="auth-description">Sign in to the local Control Center.</p>
+   <p className="auth-description">{setupRequired?'Create the first local operator account. Use a unique password of at least 12 characters.':'Sign in to the local Control Center.'}</p>
    <label htmlFor="sdl-user-id">User ID</label>
    <input id="sdl-user-id" autoComplete="username" value={username} onChange={event=>setUsername(event.target.value)} required/>
    <label htmlFor="sdl-password">Password</label>
-   <input id="sdl-password" type="password" autoComplete="current-password" value={password} onChange={event=>setPassword(event.target.value)} required/>
+   <input id="sdl-password" type="password" autoComplete={setupRequired?'new-password':'current-password'} minLength={setupRequired?12:1} value={password} onChange={event=>setPassword(event.target.value)} required/>
+   {setupRequired&&<><label htmlFor="sdl-password-confirm">Confirm password</label><input id="sdl-password-confirm" type="password" autoComplete="new-password" minLength={12} value={passwordConfirmation} onChange={event=>setPasswordConfirmation(event.target.value)} required/></>}
    {error&&<div className="auth-error" role="alert">{error}</div>}
-   <button className="auth-submit" type="submit" disabled={busy||!username.trim()||!password}>{busy?'Signing in…':'Sign in'}</button>
-   <small>Local account authentication</small>
+   <button className="auth-submit" type="submit" disabled={busy||!username.trim()||!password||(setupRequired&&password!==passwordConfirmation)}>{busy?(setupRequired?'Creating account…':'Signing in…'):(setupRequired?'Create account':'Sign in')}</button>
+   <small>{setupRequired?'Initial setup is available only until the first account is created.':'Local account authentication'}</small>
   </form>
  </main>
 }
@@ -593,14 +623,19 @@ function LoginPage({onLogin}:{onLogin:(user:SessionUser)=>void}){
 export default function App(){
  const [user,setUser]=useState<SessionUser|null>(null)
  const [checkingSession,setCheckingSession]=useState(true)
+ const [setupRequired,setSetupRequired]=useState(false)
 
  useEffect(()=>{
   let active=true
-  api.currentUser()
-   .then(result=>{if(active)setUser(result.user)})
-   .catch(()=>{if(active)setUser(null)})
-   .finally(()=>{if(active)setCheckingSession(false)})
-  return ()=>{active=false}
+  const handleUnauthorized=()=>setUser(null)
+  window.addEventListener('sdl:unauthorized',handleUnauthorized)
+  Promise.all([
+   api.currentUser().catch(()=>null),
+   api.setupStatus().catch(()=>({setup_required:false})),
+  ]).then(([session,setup])=>{
+   if(active){setUser(session?.user||null);setSetupRequired(setup.setup_required)}
+  }).finally(()=>{if(active)setCheckingSession(false)})
+  return ()=>{active=false;window.removeEventListener('sdl:unauthorized',handleUnauthorized)}
  },[])
 
  async function signOut(){
@@ -611,6 +646,6 @@ export default function App(){
  if(checkingSession){
   return <div className="auth-shell"><div className="auth-loading">Checking session…</div></div>
  }
- if(!user)return <LoginPage onLogin={setUser}/>
+ if(!user)return <LoginPage setupRequired={setupRequired} onLogin={user=>{setUser(user);setSetupRequired(false)}}/>
  return <WorkspaceApp user={user} onLogout={()=>void signOut()}/>
 }
