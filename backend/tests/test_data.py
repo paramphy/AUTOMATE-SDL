@@ -204,3 +204,15 @@ def test_nomad_health_distinguishes_authentication_from_unreachable(monkeypatch)
     assert result["status"] == "authentication_required"
     assert result["http_status"] == 403
     assert "reachable" in result["message"]
+
+
+
+def test_nomad_health_rejects_url_without_api_v1_suffix(monkeypatch):
+    monkeypatch.setattr(data_api, "APP_CONFIG", {
+        "nomad": {"api_url": "https://nomad.example.org"}
+    })
+
+    result = data_api.nomad_health_check()
+
+    assert result["status"] == "invalid_configuration"
+    assert result["check_url"] is None
