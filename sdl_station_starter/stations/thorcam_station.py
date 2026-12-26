@@ -12,6 +12,7 @@ import os
 import random
 import re
 import socket
+import threading
 import time
 import traceback
 from datetime import datetime, timezone
@@ -33,6 +34,9 @@ LOG_DIRECTORY = Path(__file__).resolve().parent / "logs"
 LOG_FILE = LOG_DIRECTORY / f"{INSTRUMENT_ID.lower()}_station.log"
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUP_COUNT = 5
+
+_HEARTBEAT_LOCK = threading.RLock()
+_HEARTBEAT_STATE = ("online", "unknown", "Not checked yet")
 
 
 def configure_logging() -> None:
@@ -67,7 +71,7 @@ def utc_now() -> str:
 def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     """Write in the same directory, then replace so readers never see half JSON."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
+    temporary = path.with_name(path.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         with temporary.open("w", encoding="utf-8") as stream:
             json.dump(payload, stream, indent=2, default=str)
@@ -101,6 +105,16 @@ def read_json(path: Path) -> dict[str, Any]:
 
 def task_id_of(task: dict[str, Any], path: Path) -> str:
     return str(task.get("task_id") or path.stem)
+
+
+def instruction_targets_station(path: Path) -> bool:
+    """Only this instrument may claim an instruction addressed to its instrument ID."""
+    try:
+        task = read_json(path)
+    except (OSError, ValueError) as exc:
+        logging.warning("Skipping unreadable instruction %s: %s", path.name, exc)
+        return False
+    return task.get("machine_id") == MACHINE_ID and task.get("instrument_id") == INSTRUMENT_ID
 
 
 # ------------------------------- Operator UI --------------------------------
@@ -295,7 +309,7 @@ def experiment_output_paths(task: dict[str, Any]) -> tuple[Path, Path, Path]:
         experiment_name = safe_folder_name(task.get("experiment_name"), "experiment_name")
         experiment_root = SHARED_FOLDER / "data" / experiment_id / f"{experiment_id}_{experiment_name}"
 
-    experiment_root.mkdir(parents=True, exist_ok=True)
+    # Do not create the directory until an RGB frame has been captured.
     return experiment_root, experiment_root, experiment_root
 
 
@@ -350,9 +364,12 @@ def execute(operation: str, parameters: dict[str, Any], task: dict[str, Any]) ->
         )
     if image.dtype != np.uint8:
         image = np.clip(image, 0, 255).astype(np.uint8)
+    # Create the folder only after capture succeeds. Empty folders left by
+    # interrupted file writes are ignored by the orchestrator on retry.
+    data_dir.mkdir(parents=True, exist_ok=True)
     # Write to a temporary PNG first so an interrupted write cannot leave a
     # partially written final image. Replace is atomic on the same filesystem.
-    temporary_image = image_path.with_name(image_path.stem + f".{os.getpid()}.tmp.png")
+    temporary_image = image_path.with_name(image_path.stem + f".{os.getpid()}.{threading.get_ident()}.tmp.png")
     try:
         Image.fromarray(image).save(temporary_image, format="PNG")
         os.replace(temporary_image, image_path)
@@ -409,16 +426,34 @@ def publish_status(task_id: str, status: str, **extra: Any) -> None:
     atomic_write_json(SHARED_FOLDER / "status" / MACHINE_ID / f"{task_id}.json", payload)
 
 
-def publish_heartbeats(machine_state: str, instrument_state: str, message: str = "") -> None:
+def _write_heartbeat_files(machine_state: str, instrument_state: str, message: str) -> None:
+    timestamp = utc_now()
     if PUBLISH_MACHINE_HEARTBEAT:
         atomic_write_json(SHARED_FOLDER / "heartbeat" / "machines" / f"{MACHINE_ID}.json", {
             "machine_id": MACHINE_ID, "hostname": socket.gethostname(), "state": machine_state,
-            "updated_at": utc_now(), "message": message,
+            "updated_at": timestamp, "message": message,
         })
     atomic_write_json(SHARED_FOLDER / "heartbeat" / "instruments" / f"{INSTRUMENT_ID}.json", {
         "machine_id": MACHINE_ID, "instrument_id": INSTRUMENT_ID,
-        "state": instrument_state, "updated_at": utc_now(), "message": message,
+        "state": instrument_state, "updated_at": timestamp, "message": message,
     })
+
+
+def publish_heartbeats(machine_state: str, instrument_state: str, message: str = "") -> None:
+    global _HEARTBEAT_STATE
+    with _HEARTBEAT_LOCK:
+        _HEARTBEAT_STATE = (machine_state, instrument_state, message)
+        _write_heartbeat_files(*_HEARTBEAT_STATE)
+
+
+def _heartbeat_worker(stop_event: threading.Event) -> None:
+    """Refresh the last known state while operator and camera calls block."""
+    while not stop_event.wait(HEARTBEAT_INTERVAL_S):
+        try:
+            with _HEARTBEAT_LOCK:
+                _write_heartbeat_files(*_HEARTBEAT_STATE)
+        except Exception:
+            logging.exception("Could not refresh station heartbeat")
 
 
 def process_instruction(instruction_path: Path) -> None:
@@ -439,9 +474,9 @@ def process_instruction(instruction_path: Path) -> None:
         missing = [key for key in required if not task.get(key)]
         if missing:
             raise ValueError(f"Missing required instruction field(s): {', '.join(missing)}")
-        if task.get("machine_id") not in (None, MACHINE_ID):
+        if task.get("machine_id") != MACHINE_ID:
             raise ValueError(f"Instruction targets {task.get('machine_id')}, not {MACHINE_ID}")
-        if task.get("instrument_id") not in (None, INSTRUMENT_ID):
+        if task.get("instrument_id") != INSTRUMENT_ID:
             raise ValueError(f"Instruction targets {task.get('instrument_id')}, not {INSTRUMENT_ID}")
 
         # Do not ask the operator to prepare a sample if the instrument is known
@@ -499,6 +534,14 @@ def main() -> None:
         logging.info("Configuration: machine=%s instrument=%s shared_folder=%s", MACHINE_ID, INSTRUMENT_ID, SHARED_FOLDER)
         initialise()
         logging.info("Station initialised; watching instruction folder %s", inbox)
+        heartbeat_stop = threading.Event()
+        heartbeat_thread = threading.Thread(
+            target=_heartbeat_worker,
+            args=(heartbeat_stop,),
+            name=f"{INSTRUMENT_ID}-heartbeat",
+            daemon=True,
+        )
+        heartbeat_thread.start()
 
         while True:
             now = time.monotonic()
@@ -530,13 +573,15 @@ def main() -> None:
                 time.sleep(max(POLL_INTERVAL_S, 5.0))
                 continue
 
-            if tasks:
-                logging.info("Found instruction: %s", tasks[0].name)
+            target_tasks = [path for path in tasks if instruction_targets_station(path)]
+            if target_tasks:
+                instruction_path = target_tasks[0]
+                logging.info("Found instruction for %s: %s", INSTRUMENT_ID, instruction_path.name)
                 try:
-                    process_instruction(tasks[0])
+                    process_instruction(instruction_path)
                 except Exception:
                     # Last-resort guard: a status/heartbeat write failure must not terminate the station.
-                    logging.exception("Unhandled error while processing %s; claimed task will not be auto-retried", tasks[0])
+                    logging.exception("Unhandled error while processing %s; claimed task will not be auto-retried", instruction_path)
                 last_heartbeat = 0.0
             else:
                 time.sleep(POLL_INTERVAL_S)
@@ -550,6 +595,9 @@ def main() -> None:
         raise
     finally:
         logging.info("Station shutdown started")
+        if "heartbeat_stop" in locals():
+            heartbeat_stop.set()
+            heartbeat_thread.join(timeout=HEARTBEAT_INTERVAL_S + 1.0)
         try:
             publish_heartbeats("offline", "offline", stopping_reason)
         except Exception:
