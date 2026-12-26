@@ -36,17 +36,19 @@ def _manifest_errors(manifest: dict[str, Any]) -> list[str]:
         for name, measurement in measurements.items():
             if not isinstance(measurement, dict):
                 continue
-            if measurement.get("upload_error"):
-                errors.append(f"{name}: {measurement['upload_error']}")
-            for field in ("upload_status", "archive_status"):
-                state = _status(measurement.get(field))
-                if "FAIL" in state or "ERROR" in state:
-                    errors.append(f"{name}: {field} is {state}")
+            measurement_error = measurement.get("upload_error")
+            if measurement_error:
+                errors.append(f"{name}: {measurement_error}")
+            else:
+                for field in ("upload_status", "archive_status"):
+                    state = _status(measurement.get(field))
+                    if "FAIL" in state or "ERROR" in state:
+                        errors.append(f"{name}: {field} is {state}")
 
     if isinstance(nomad, dict):
         for field in ("upload_status", "processing_status"):
             state = _status(nomad.get(field))
-            if "FAIL" in state or "ERROR" in state:
+            if ("FAIL" in state or "ERROR" in state) and not nomad.get("upload_error"):
                 errors.append(f"NOMAD {field} is {state}")
 
     return errors
@@ -139,7 +141,8 @@ def list_nomad_manifests() -> dict[str, Any]:
         experiments.append(record)
 
     upload_ids_in_progress = sum(
-        bool((record.get("manifest") or {}).get("nomad", {}).get("upload_id"))
+        isinstance((record.get("manifest") or {}).get("nomad"), dict)
+        and bool((record["manifest"].get("nomad") or {}).get("upload_id"))
         and record["upload_state"] == "IN_PROGRESS"
         for record in experiments
     )
