@@ -44,20 +44,19 @@ def _resolve_step_instrument(step: dict[str, Any]) -> str | None:
     base_step_id = re.sub(r"_\d+$", "", str(step.get("step_id") or ""))
     technique_key = _normal(base_step_id)
     aliases = {technique_key}
-    if technique_key in {"thorlabs_camera", "thorcam"}:
-        aliases.update({"thorlabs_camera", "thorcam"})
-    if str(step.get("operation") or "").strip().lower() == "camera.capture":
+    operation_key = _normal(str(step.get("operation") or ""))
+    if operation_key:
+        aliases.add(operation_key)
+    if technique_key in {"thorlabs_camera", "thorcam"} or operation_key == "camera_capture":
         aliases.update({"thorlabs_camera", "thorcam"})
 
     matches = [
         value for value in configured_ids
         if _normal(value) in aliases
     ]
-    if len(matches) == 1:
-        return matches[0]
-    if not matches and len(configured_ids) == 1:
-        return configured_ids[0]
-    return None
+    # Fail closed on ambiguous or unmapped techniques. Do not silently route an
+    # unrelated operation to the only instrument registered on a station.
+    return matches[0] if len(matches) == 1 else None
 
 
 ACTIVE_TASK_STATUSES = ('waiting_for_station', 'dispatch_pending', 'dispatching', 'pending', 'waiting_for_operator', 'running', 'blocked')
