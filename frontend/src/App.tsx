@@ -1,10 +1,10 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
-import type {ReactNode} from 'react'
+import type {FormEvent,ReactNode} from 'react'
 import {Link,NavLink,Route,Routes,useLocation} from 'react-router-dom'
 import {Activity,AlertCircle,ArrowRight,Boxes,CheckCircle2,ChevronLeft,ChevronRight,Clock,Cpu,Database,FlaskConical,Gauge,LayoutDashboard,LoaderCircle,Menu,Pause,Play,RefreshCw,RotateCcw,Settings,SkipForward,Square,Upload} from 'lucide-react'
 import {api} from './api'
 import {DataPage,SettingsPage} from './WorkspacePages'
-import type {Campaign,CampaignExperimentsPage,CampaignFolder,Experiment,Health,Instrument,Machine,PlannedStep,Task} from './types'
+import type {Campaign,CampaignExperimentsPage,CampaignFolder,Experiment,Health,Instrument,Machine,PlannedStep,SessionUser,Task} from './types'
 
 const PAGE_SIZE=10
 
@@ -51,8 +51,8 @@ function WorkflowDiagram({tasks,plannedSteps=[]}:{tasks:Task[];plannedSteps?:Pla
  const stages=plan.map((step,index)=>{
   const task=latest.get(step.step_id)
   const state=normalized(task?.status)
-  const kind=state==='completed'?'completed':state==='running'?'running':state==='failed'||state==='blocked'?'failed':state==='pending'||state==='waiting_for_operator'?'waiting':state==='cancelled'?'skipped':'upcoming'
-  const label=kind==='waiting'?'Awaiting station':kind==='upcoming'?'Not yet issued':kind==='skipped'?'Not executed':niceStatus(task?.status)
+  const kind=state==='completed'?'completed':state==='running'?'running':state==='failed'||state==='blocked'?'failed':state==='pending'||state==='waiting_for_operator'||state==='waiting_for_station'?'waiting':state==='cancelled'?'skipped':'upcoming'
+  const label=state==='waiting_for_station'?'Waiting for station':kind==='waiting'?'Awaiting operator':kind==='upcoming'?'Not yet issued':kind==='skipped'?'Not executed':niceStatus(task?.status)
   const Icon=kind==='completed'?CheckCircle2:kind==='running'?LoaderCircle:kind==='failed'?AlertCircle:Clock
   return {step,task,index,kind,label,Icon}
  })
@@ -183,7 +183,7 @@ function CampaignSummaryCard({campaign,busy,onAction,onSelect,showExperimentDeta
  </section>
 }
 
-export default function App(){
+function WorkspaceApp({user,onLogout}:{user:SessionUser;onLogout:()=>void}){
  const [machines,setMachines]=useState<Machine[]>([])
  const [instruments,setInstruments]=useState<Instrument[]>([])
  const [health,setHealth]=useState<Health|null>(null)
@@ -402,7 +402,7 @@ export default function App(){
    <div className="sidefoot">● <span>Platform online</span><small>v0.5.0</small></div>
   </aside>
   <main>
-   <header><button className="mobile" onClick={()=>setMobile(!mobile)}><Menu/></button><div><small>AUTOMATE SDL / Laboratory workspace</small><h1>{title}</h1></div><div className="topright"><span className="api-dot">● {error?'API unavailable':loading?'Connecting':'API connected'}</span><button onClick={()=>void load()} title="Refresh"><RefreshCw size={17}/></button><b className="avatar">PC</b></div></header>
+   <header><button className="mobile" onClick={()=>setMobile(!mobile)}><Menu/></button><div><small>AUTOMATE SDL / Laboratory workspace</small><h1>{title}</h1></div><div className="topright"><span className="api-dot">● {error?'API unavailable':loading?'Connecting':'API connected'}</span><button onClick={()=>void load()} title="Refresh"><RefreshCw size={17}/></button><button className="signout-button" onClick={onLogout}>Sign out</button><b className="avatar">{user.username}</b></div></header>
    <section className="content">
     {loading?<div className="loading">Connecting to AUTOMATE SDL…</div>:<>
      {error&&<div className="error refresh-error"><AlertCircle/><div><b>Could not refresh live data</b><p>{error}</p></div><button onClick={()=>void load()}>Retry</button></div>}
@@ -549,4 +549,67 @@ export default function App(){
    <footer>AUTOMATE SDL · Campaign-level orchestration · Independent station agents · Shared-folder communication</footer>
   </main>
  </div>
+}
+
+
+function LoginPage({onLogin}:{onLogin:(user:SessionUser)=>void}){
+ const [username,setUsername]=useState('SDL')
+ const [password,setPassword]=useState('')
+ const [busy,setBusy]=useState(false)
+ const [error,setError]=useState('')
+
+ async function submit(event:FormEvent<HTMLFormElement>){
+  event.preventDefault()
+  setBusy(true)
+  setError('')
+  try{
+   const result=await api.login(username.trim(),password)
+   onLogin(result.user)
+  }catch(err){
+   setError(err instanceof Error?err.message:'Login failed.')
+  }finally{
+   setBusy(false)
+  }
+ }
+
+ return <main className="auth-shell">
+  <form className="auth-card" onSubmit={submit}>
+   <div className="auth-brand-mark"><Activity size={22}/></div>
+   <p className="auth-eyebrow">LABORATORY AUTOMATION</p>
+   <h1>AUTOMATE SDL</h1>
+   <p className="auth-description">Sign in to the local Control Center.</p>
+   <label htmlFor="sdl-user-id">User ID</label>
+   <input id="sdl-user-id" autoComplete="username" value={username} onChange={event=>setUsername(event.target.value)} required/>
+   <label htmlFor="sdl-password">Password</label>
+   <input id="sdl-password" type="password" autoComplete="current-password" value={password} onChange={event=>setPassword(event.target.value)} required/>
+   {error&&<div className="auth-error" role="alert">{error}</div>}
+   <button className="auth-submit" type="submit" disabled={busy||!username.trim()||!password}>{busy?'Signing in…':'Sign in'}</button>
+   <small>Local account authentication</small>
+  </form>
+ </main>
+}
+
+export default function App(){
+ const [user,setUser]=useState<SessionUser|null>(null)
+ const [checkingSession,setCheckingSession]=useState(true)
+
+ useEffect(()=>{
+  let active=true
+  api.currentUser()
+   .then(result=>{if(active)setUser(result.user)})
+   .catch(()=>{if(active)setUser(null)})
+   .finally(()=>{if(active)setCheckingSession(false)})
+  return ()=>{active=false}
+ },[])
+
+ async function signOut(){
+  try{await api.logout()}catch{/* Clear local UI state even if the backend is unavailable. */}
+  setUser(null)
+ }
+
+ if(checkingSession){
+  return <div className="auth-shell"><div className="auth-loading">Checking session…</div></div>
+ }
+ if(!user)return <LoginPage onLogin={setUser}/>
+ return <WorkspaceApp user={user} onLogout={()=>void signOut()}/>
 }
