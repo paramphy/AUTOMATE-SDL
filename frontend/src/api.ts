@@ -1,9 +1,9 @@
-import type {Health,Instrument,Machine,Experiment,Task,PaginatedExperiments,Campaign,CampaignExperimentsPage,CampaignFolder,NomadManifestResponse,NomadServerHealth} from './types'
+import type {Health,Instrument,Machine,Experiment,Task,PaginatedExperiments,Campaign,CampaignExperimentsPage,CampaignFolder,NomadManifestResponse,NomadServerHealth,SessionUser} from './types'
 
 async function request<T>(path:string,options:RequestInit={}):Promise<T>{
   let response:Response
   try {
-    response=await fetch(path,{...options,headers:{Accept:'application/json','Content-Type':'application/json',...(options.headers||{})}})
+    response=await fetch(path,{credentials:'same-origin',...options,headers:{Accept:'application/json','Content-Type':'application/json',...(options.headers||{})}})
   } catch {
     throw new Error('Cannot reach FastAPI. Check that the backend is running.')
   }
@@ -16,6 +16,9 @@ async function request<T>(path:string,options:RequestInit={}):Promise<T>{
 }
 
 export const api={
+  login:(username:string,password:string)=>request<{user:SessionUser}>('/api/v1/auth/login',{method:'POST',body:JSON.stringify({username,password})}),
+  currentUser:()=>request<{user:SessionUser}>('/api/v1/auth/me'),
+  logout:()=>request<{message:string}>('/api/v1/auth/logout',{method:'POST'}),
   health:()=>request<Health>('/api/v1/health'),
   nomadManifests:()=>request<NomadManifestResponse>('/api/v1/data/nomad-manifests'),
   nomadHealth:()=>request<NomadServerHealth>('/api/v1/data/nomad-health'),
