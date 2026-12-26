@@ -23,6 +23,13 @@ settings:
   monitor_interval_seconds: 2
   demo_mode_enabled: true
 
+# Match this URL to nomad.base_url used by the NOMAD Experiment Watcher.
+# This is the URL in the latest watcher startup log; change it if the API backend
+# runs on a different host or the NOMAD service is moved.
+nomad:
+  base_url: "http://localhost:80/nomad-oasis/api/v1"
+  timeout_seconds: 3
+
 stations:
   DEPOSITION-PC:
     name: Deposition PC
