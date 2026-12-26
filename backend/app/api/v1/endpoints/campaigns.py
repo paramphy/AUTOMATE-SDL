@@ -19,6 +19,7 @@ from app.services_orchestration import (
     is_output_conflict_task,
     output_conflict_message,
     parse_experiment_yaml,
+    validate_step_instruments,
     resolve_output_conflict,
     cancel_unissued_task,
     utcnow,
@@ -474,7 +475,8 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
                     f"but setup YAML has {yaml_name!r}."
                 )
             experiment_name = manifest_name or yaml_name or source_id
-            parse_experiment_yaml(source_yaml)
+            _, steps = parse_experiment_yaml(source_yaml)
+            validate_step_instruments(steps)
             prepared.append((source_id, experiment_name, source_yaml, order, source_path))
     except Exception as exc:
         raise HTTPException(422, f"Campaign validation failed: {exc}")
