@@ -53,8 +53,27 @@ export type NomadManifestRecord = {
   manifest_status: 'available' | 'missing' | 'invalid'
   manifest: NomadManifest | null
   manifest_error: string | null
+  upload_state: 'UPLOADED' | 'IN_PROGRESS' | 'ERROR' | 'NOT_STARTED'
+  errors: string[]
+}
+export type NomadManifestSummary = {
+  total: number
+  uploaded: number
+  in_progress: number
+  upload_ids_in_progress: number
+  errors: number
 }
 export type NomadManifestResponse = {
   data_directory: string
+  summary: NomadManifestSummary
   experiments: NomadManifestRecord[]
+}
+export type NomadServerHealth = {
+  server_alive: boolean | null
+  status: string
+  message: string
+  base_url: string | null
+  http_status: number | null
+  latency_ms: number | null
+  checked_at: string
 }
