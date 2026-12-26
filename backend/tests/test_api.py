@@ -1414,24 +1414,17 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
     from app import services_orchestration as orchestration
     from app.api.v1.endpoints import campaigns as campaign_api
     from app.api.v1.endpoints import demo as demo_api
+    from copy import deepcopy
+
+    from app.core.config import APP_CONFIG
     from app.models import Campaign, Experiment, Machine, Task
 
     engine, db = _reservation_test_session()
-    config = {
-        "routes": {"demo_measurement": "DEMO-PC"},
-        "operations": {"demo_measurement": "demo_measurement"},
-        "stations": {
-            "DEMO-PC": {
-                "name": "Demo Machine",
-                "instruments": [
-                    "DEMO-INSTRUMENT",
-                    "DEMO-INSTRUMENT-A",
-                    "DEMO-INSTRUMENT-B",
-                ],
-            }
-        },
-        "settings": {"demo_mode_enabled": True},
-    }
+    # Use the repository's real station/instrument configuration. Only enable
+    # the software simulator for this test; do not mask missing config entries
+    # with a test-only station registry.
+    config = deepcopy(APP_CONFIG)
+    config.setdefault("settings", {})["demo_mode_enabled"] = True
     monkeypatch.setattr(demo_api, "APP_CONFIG", config)
     monkeypatch.setattr(demo_api, "SHARED_ROOT", tmp_path)
     monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
