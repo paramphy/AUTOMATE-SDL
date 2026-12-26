@@ -306,7 +306,7 @@ Orchestration/
 │       └── <INSTRUMENT_ID>.json
 └── data/
     └── <RUNTIME_EXPERIMENT_ID>/
-        ├── progress.yaml
+        ├── experiment_progress.yaml
         └── <RUNTIME_EXPERIMENT_ID>_<TECHNIQUE>/
 ```
 
@@ -314,14 +314,11 @@ The orchestrator publishes task instruction JSON files under `instructions/<MACH
 
 Station agents do not connect to the Control Center database or API. The shared-folder protocol is their communication channel.
 
-Each experiment data root also contains an orchestrator-managed `progress.yaml`. It preserves the source experiment setup fields and adds a `progress` section containing:
+Each experiment data root also contains an orchestrator-managed `experiment_progress.yaml`. The file retains **all fields and nested values from the original imported experiment YAML** at the document root, including materials, stoichiometry, areal density, every synthesis setpoint, characterization settings, campaign definition, experiment name, and any additional source fields. The orchestrator adds a `progress` section without replacing or summarizing the original definition.
 
-- Source and runtime experiment identifiers, plus source campaign ID, execution campaign ID and run number when campaign-managed.
-- Overall experiment state (`queued`, `running`, `paused`, `needs_attention`, `completed`, `stopped`, and so on).
-- Ordered workflow steps with their current state, attempt history, task IDs, instrument/station identity, output destinations and reported output files.
-- Completion counts, percentage, current step and lifecycle timestamps.
+The `progress` section includes explicit `started`, `stopped`, and `done` booleans and their timestamps for the experiment, plus the current state, campaign/run identity, step-by-step status, task attempts, instrument/station identity, output destinations, reported output files and completion percentage. Each workflow step also has its own `started`, `stopped`, and `done` flags and timestamps. A step's `stopped` flag means the orchestration workflow was stopped before that step completed; the separate station task status still shows whether an already-issued operation is continuing locally.
 
-The orchestrator refreshes this snapshot after each monitoring cycle and only rewrites it when tracked information changes. Updates use a temporary file followed by an atomic replacement, so readers should not see a partially written YAML document. Do not edit `progress.yaml` manually; it is generated from the imported experiment YAML and the orchestrator's task records.
+The orchestrator refreshes this snapshot after each monitoring cycle and only rewrites it when tracked information changes. Updates use a temporary file followed by an atomic replacement, so readers should not see a partially written YAML document. Do not edit `experiment_progress.yaml` manually; it is generated from the imported experiment YAML and the orchestrator's task records.
 
 **Stop semantics are preserved:** a stopped experiment is marked `stopped`, but a station task already issued may continue running locally. The snapshot reports that task's actual status and sets `station_tasks_may_continue_after_stop` accordingly. A stopped experiment can later be reopened without losing its task history.
 
