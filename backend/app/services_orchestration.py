@@ -624,7 +624,7 @@ def _apply_heartbeat(db: Session):
 
         ts = _parse_dt(data.get('timestamp') or data.get('last_seen') or data.get('updated_at'))
         alive = _heartbeat_state(data, instrument=True)
-        fresh = bool(ts and timedelta(0) <= now - ts <= timedelta(seconds=stale))
+        fresh = _heartbeat_is_fresh(ts, now, stale)
         instrument.last_heartbeat = ts
         instrument.is_alive = bool(alive is True and fresh)
         instrument.heartbeat_message = str(data.get('message') or '').strip() or None
