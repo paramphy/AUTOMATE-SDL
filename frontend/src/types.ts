@@ -17,58 +17,44 @@ export type CampaignExperimentsPage = {total:number;offset:number;limit:number;e
 export type CampaignFolder = {folder_name:string;campaign_id:string;campaign_name:string;is_imported:boolean;imported_runs:number}
 export type Health = {status:string;timestamp?:string}
 
-export type DataCampaign = {
-  id: number
-  campaign_id: string
-  source_campaign_id: string
-  run_number: number
-  name: string
-  status: string
-  created_at?: string | null
-  experiment_count: number
-  completed_count: number
+export type NomadMeasurement = {
+  detected?: boolean
+  uploaded?: boolean
+  processed?: boolean
+  entry_id?: string | null
+  upload_status?: string | null
+  source_file_count?: number | null
+  archive_status?: string | null
+  archive_path?: string | null
+  last_uploaded?: string | null
+  upload_error?: string | null
 }
-export type DataExperiment = {
-  id: number
+export type NomadManifest = {
+  schema_version?: string
+  created_at?: string | null
+  local_path?: string | null
+  experiment_id?: string
+  experiment_uuid?: string | null
+  nomad?: {
+    upload_id?: string | null
+    upload_status?: string | null
+    processing_status?: string | null
+    upload_error?: string | null
+    last_upload_attempt?: string | null
+  }
+  experiment_status?: string | null
+  expected_measurements?: string[]
+  measurements?: Record<string, NomadMeasurement>
+  updated_at?: string | null
+}
+export type NomadManifestRecord = {
+  folder_name: string
   experiment_id: string
-  source_experiment_id?: string | null
-  name: string
-  status: string
-  created_at?: string | null
-  data_path?: string | null
-  sample_id?: string | null
-  sample_name?: string | null
-  elements: string[]
-  stoichiometry: Record<string, number | string | null>
-  campaign_id?: string | null
-  source_campaign_id?: string | null
-  campaign_name?: string | null
-  run_number?: number | null
-  campaign_order?: number | null
+  manifest_status: 'available' | 'missing' | 'invalid'
+  manifest: NomadManifest | null
+  manifest_error: string | null
 }
-export type DataOverview = {
-  summary: {
-    campaigns: number
-    experiments: number
-    completed: number
-    running: number
-    needs_attention: number
-  }
-  campaigns: DataCampaign[]
-  experiments: {
-    total: number
-    offset: number
-    limit: number
-    items: DataExperiment[]
-  }
-}
-export type NomadHealth = {
-  status: string
-  configured: boolean
-  api_url: string | null
-  check_url: string | null
-  message: string
-  http_status: number | null
-  latency_ms: number | null
-  checked_at: string
+export type NomadManifestResponse = {
+  data_directory: string
+  experiments: NomadManifestRecord[]
 }
