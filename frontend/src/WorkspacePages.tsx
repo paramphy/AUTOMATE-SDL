@@ -1,5 +1,8 @@
-import { Activity, Database, FolderOpen, Gauge, LockKeyhole, Server, Settings2, UploadCloud } from 'lucide-react'
+import { Activity, AlertCircle, Database, FolderOpen, Gauge, LockKeyhole, RefreshCw, Server, Settings2 } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
+import { api } from './api'
+import type { NomadManifestRecord } from './types'
 import './workspace-pages.css'
 
 const stationRows = [
@@ -136,33 +139,153 @@ export function SettingsPage() {
   )
 }
 
-export function NomadUploadsPage() {
+function formatDate(value?: string | null) {
+  if (!value) return '—'
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? '—' : parsed.toLocaleString()
+}
+
+function displayStatus(value?: string | null) {
+  return String(value || 'unknown').replace(/_/g, ' ')
+}
+
+function statusTone(value?: string | null) {
+  const state = String(value || '').toLowerCase()
+  if (['uploaded', 'processed', 'success', 'completed'].includes(state)) return 'good'
+  if (['failed', 'error', 'invalid'].includes(state)) return 'bad'
+  if (['uploading', 'processing', 'pending'].includes(state)) return 'warning'
+  return 'neutral'
+}
+
+function DataStatus({ value }: { value?: string | null }) {
+  return <span className={`workspace-data-status ${statusTone(value)}`}>{displayStatus(value)}</span>
+}
+
+function BooleanStatus({ value }: { value?: boolean }) {
+  return <span className="workspace-manifest-boolean">{value === undefined ? '—' : value ? 'Yes' : 'No'}</span>
+}
+
+export function DataPage() {
+  const [records, setRecords] = useState<NomadManifestRecord[]>([])
+  const [dataDirectory, setDataDirectory] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const loadManifests = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const result = await api.nomadManifests()
+      setRecords(result.experiments)
+      setDataDirectory(result.data_directory)
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : 'Could not read experiment manifests.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadManifests()
+  }, [loadManifests])
+
   return (
     <div className="workspace-page">
       <div className="workspace-page-heading">
         <div>
           <span className="workspace-eyebrow">DATA AND FILES</span>
-          <h2>NOMAD upload monitoring</h2>
-          <p>A status overview for experimental data packages sent to NOMAD.</p>
+          <h2>NOMAD upload status</h2>
+          <p>Read-only status from each experiment's root experiment_manifest.json file.</p>
+        </div>
+        <div className="workspace-data-toolbar">
+          <ReadOnlyTag />
+          <button type="button" className="workspace-data-refresh" disabled={loading} onClick={() => void loadManifests()}>
+            <RefreshCw size={13} className={loading ? 'spinning' : ''} /> Refresh
+          </button>
         </div>
       </div>
 
-      <section className="workspace-card workspace-nomad-card">
-        <div className="workspace-nomad-icon"><UploadCloud size={25} /></div>
-        <div>
-          <span className="workspace-coming-soon">Planned</span>
-          <h3>NOMAD upload dashboard</h3>
-          <p>This section will show the upload status of experimental data packages, including pending, successful, and failed uploads.</p>
-        </div>
-      </section>
+      {dataDirectory && <p className="workspace-footnote"><code>{dataDirectory}</code></p>}
+      {error && <div className="workspace-data-error"><AlertCircle size={14} />{error}</div>}
+      {loading && !records.length && <div className="workspace-data-empty">Reading experiment manifests…</div>}
+      {!loading && !error && !records.length && <div className="workspace-data-empty">No experiment folders found.</div>}
 
-      <SettingsCard icon={<Database size={17} />} title="Information shown here">
-        <div className="workspace-nomad-status-list">
-          <div><span className="workspace-status-dot pending" /><b>Pending</b><span>Waiting to be uploaded</span></div>
-          <div><span className="workspace-status-dot uploaded" /><b>Uploaded</b><span>Successfully stored in NOMAD</span></div>
-          <div><span className="workspace-status-dot failed" /><b>Failed</b><span>Upload needs attention</span></div>
-        </div>
-      </SettingsCard>
+      <div className="workspace-manifest-list">
+        {records.map(record => {
+          const manifest = record.manifest
+          const nomad = manifest?.nomad
+          const measurements = manifest?.measurements || {}
+          const measurementNames = [...new Set([
+            ...(manifest?.expected_measurements || []),
+            ...Object.keys(measurements),
+          ])]
+
+          return (
+            <section className="workspace-card workspace-manifest-card" key={record.folder_name}>
+              <div className="workspace-manifest-heading">
+                <div>
+                  <span className="workspace-eyebrow">{record.folder_name}</span>
+                  <h3>{record.experiment_id}</h3>
+                  {manifest?.experiment_uuid && <small>{manifest.experiment_uuid}</small>}
+                </div>
+                <DataStatus value={record.manifest_status} />
+              </div>
+
+              {record.manifest_error && <div className="workspace-data-error"><AlertCircle size={14} />{record.manifest_error}</div>}
+
+              {manifest && (
+                <>
+                  <div className="workspace-manifest-summary">
+                    <div><span>NOMAD upload</span><DataStatus value={nomad?.upload_status} /></div>
+                    <div><span>Processing</span><DataStatus value={nomad?.processing_status} /></div>
+                    <div><span>Experiment status</span><DataStatus value={manifest.experiment_status} /></div>
+                    <div><span>Upload ID</span><code>{nomad?.upload_id || '—'}</code></div>
+                    <div><span>Last upload attempt</span><strong>{formatDate(nomad?.last_upload_attempt)}</strong></div>
+                    <div><span>Manifest updated</span><strong>{formatDate(manifest.updated_at)}</strong></div>
+                  </div>
+
+                  {nomad?.upload_error && <div className="workspace-data-error"><AlertCircle size={14} />{nomad.upload_error}</div>}
+
+                  <div className="workspace-manifest-measurements">
+                    <h4>Measurements</h4>
+                    <div className="workspace-table-wrap">
+                      <table className="workspace-table">
+                        <thead>
+                          <tr>
+                            <th>Measurement</th><th>Detected</th><th>Uploaded</th><th>Processed</th>
+                            <th>Upload status</th><th>Archive</th><th>Files</th><th>Entry ID</th><th>Last uploaded</th><th>Error</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {measurementNames.map(name => {
+                            const measurement = measurements[name]
+                            return (
+                              <tr key={name}>
+                                <td>{name}</td>
+                                <td><BooleanStatus value={measurement?.detected} /></td>
+                                <td><BooleanStatus value={measurement?.uploaded} /></td>
+                                <td><BooleanStatus value={measurement?.processed} /></td>
+                                <td><DataStatus value={measurement?.upload_status} /></td>
+                                <td>{measurement?.archive_status || '—'}{measurement?.archive_path && <small><code>{measurement.archive_path}</code></small>}</td>
+                                <td>{measurement?.source_file_count ?? '—'}</td>
+                                <td><code>{measurement?.entry_id || '—'}</code></td>
+                                <td>{formatDate(measurement?.last_uploaded)}</td>
+                                <td>{measurement?.upload_error || '—'}</td>
+                              </tr>
+                            )
+                          })}
+                          {!measurementNames.length && <tr><td colSpan={10}>No measurement records in this manifest.</td></tr>}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              )}
+            </section>
+          )
+        })}
+      </div>
+      <p className="workspace-footnote">This page only reads manifest files. It does not query NOMAD, SQLite, or modify experiment data.</p>
     </div>
   )
 }

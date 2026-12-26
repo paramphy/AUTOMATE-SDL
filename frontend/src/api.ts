@@ -1,4 +1,4 @@
-import type {Health,Instrument,Machine,Experiment,Task,PaginatedExperiments,Campaign,CampaignExperimentsPage,CampaignFolder} from './types'
+import type {Health,Instrument,Machine,Experiment,Task,PaginatedExperiments,Campaign,CampaignExperimentsPage,CampaignFolder,NomadManifestResponse} from './types'
 
 async function request<T>(path:string,options:RequestInit={}):Promise<T>{
   let response:Response
@@ -17,6 +17,7 @@ async function request<T>(path:string,options:RequestInit={}):Promise<T>{
 
 export const api={
   health:()=>request<Health>('/api/v1/health'),
+  nomadManifests:()=>request<NomadManifestResponse>('/api/v1/data/nomad-manifests'),
   machines:()=>request<Machine[]>('/api/v1/machines'),
   instruments:()=>request<Instrument[]>('/api/v1/instruments'),
   experiments:(offset=0,limit=10)=>request<PaginatedExperiments>(`/api/v1/experiments?offset=${offset}&limit=${limit}`),

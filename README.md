@@ -452,10 +452,10 @@ For a real laboratory installation, set `demo_mode_enabled: false`. Demo records
 | **Machines** | View machine registration and heartbeat state. |
 | **Instruments** | View instrument health and heartbeat details. |
 | **Tasks & Queue** | Inspect station tasks and their status. |
-| **Data & Files** | Reserved for a future NOMAD upload status dashboard. It is not a file browser and does not currently display live upload records. |
+| **Data & Files** | Read-only display of NOMAD upload state from each experiment root's `experiment_manifest.json`. |
 | **Settings** | Static, read-only overview of application configuration. It does not edit settings or call a configuration API. |
 
-The NOMAD page is currently a placeholder. It describes the intended Pending, Uploaded, and Failed status categories; it does not report actual NOMAD uploads.
+The **Data & Files** page reads `experiment_manifest.json` from each direct experiment folder under `shared_root/data`. It displays the experiment-level NOMAD upload and processing status and each measurement's detection, upload, archive, and Entry ID fields. Missing or invalid manifests are shown explicitly. The page does not query NOMAD or use SQLite for this view.
 
 ---
 
@@ -466,6 +466,7 @@ Interactive API documentation is available at `http://localhost:8000/docs`.
 The main endpoints include:
 
 - `GET /api/v1/health`
+- `GET /api/v1/data/nomad-manifests`
 - `GET /api/v1/machines`
 - `GET /api/v1/instruments`
 - `GET /api/v1/experiments?offset=0&limit=10`

@@ -16,3 +16,45 @@ export type Campaign = {
 export type CampaignExperimentsPage = {total:number;offset:number;limit:number;experiments:CampaignExperiment[]}
 export type CampaignFolder = {folder_name:string;campaign_id:string;campaign_name:string;is_imported:boolean;imported_runs:number}
 export type Health = {status:string;timestamp?:string}
+
+export type NomadMeasurement = {
+  detected?: boolean
+  uploaded?: boolean
+  processed?: boolean
+  entry_id?: string | null
+  upload_status?: string | null
+  source_file_count?: number | null
+  archive_status?: string | null
+  archive_path?: string | null
+  last_uploaded?: string | null
+  upload_error?: string | null
+}
+export type NomadManifest = {
+  schema_version?: string
+  created_at?: string | null
+  local_path?: string | null
+  experiment_id?: string
+  experiment_uuid?: string | null
+  nomad?: {
+    upload_id?: string | null
+    upload_status?: string | null
+    processing_status?: string | null
+    upload_error?: string | null
+    last_upload_attempt?: string | null
+  }
+  experiment_status?: string | null
+  expected_measurements?: string[]
+  measurements?: Record<string, NomadMeasurement>
+  updated_at?: string | null
+}
+export type NomadManifestRecord = {
+  folder_name: string
+  experiment_id: string
+  manifest_status: 'available' | 'missing' | 'invalid'
+  manifest: NomadManifest | null
+  manifest_error: string | null
+}
+export type NomadManifestResponse = {
+  data_directory: string
+  experiments: NomadManifestRecord[]
+}
