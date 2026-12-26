@@ -250,9 +250,16 @@ def parse_experiment_yaml(text: str):
     steps=build_steps(doc)
     if not steps: raise ValueError('The experiment contains no enabled deposition, post-processing or characterization steps.')
 
-    # Validate the complete workflow at import time. Without this check, an
-    # unresolved later step could be discovered only after earlier physical
-    # operations (for example, deposition) have already run.
+    return doc, steps
+
+
+def validate_step_instruments(steps: list[dict[str, Any]]) -> None:
+    """Reject workflows containing steps that cannot target a registered instrument.
+
+    Call this at import boundaries. Other internal consumers, such as progress
+    snapshot generation, can still parse the experiment definition without
+    requiring a live station registry.
+    """
     for step in steps:
         instrument_id = _resolve_step_instrument(step)
         if not instrument_id:
@@ -262,7 +269,6 @@ def parse_experiment_yaml(text: str):
                 "Check stations.<machine>.instruments and technique_instruments "
                 "in orchestration_config.yaml."
             )
-    return doc, steps
 
 def _atomic_json(path: Path, payload: dict):
     path.parent.mkdir(parents=True, exist_ok=True)
