@@ -172,6 +172,7 @@ All normal application configuration is maintained in `backend/config/orchestrat
 | `settings` | Heartbeat timeout, orchestration monitor interval, and demo-mode setting. |
 | `stations` | Registered machine IDs and the instruments associated with each station. |
 | `routes` | Maps experiment technique names to station IDs. |
+| `technique_instruments` | Maps workflow techniques/operations to exact instrument IDs on those stations. |
 | `operations` | Maps techniques to the exact operation names implemented by the station agents. |
 
 Set `nomad.base_url` to the same NOMAD API base URL used by the Experiment Watcher. The dashboard checks it with a read-only `GET /info` request and sends no token.
@@ -196,7 +197,9 @@ The default configuration includes the following technique-to-station routes:
 | Demo measurement/analysis | `DEMO-PC` |
 | Thermodynamic database generation | `SIMULATION-PC` |
 
-The configured `operations` values must match the operation names registered by the corresponding station agents.
+The configured `operations` values must match the operation names registered by the corresponding station agents. The orchestrator resolves each step to an instrument using `technique_instruments` (or safe exact-ID matching), and an explicit characterization `instrument_id` must belong to the selected station. Campaign and standalone imports validate every enabled step before accepting the workflow, so a bad mapping is rejected before any earlier physical step can run.
+
+The demo station registers `DEMO-INSTRUMENT`, `DEMO-INSTRUMENT-A`, and `DEMO-INSTRUMENT-B`. The thermodynamic station is mapped to `THERMODYNAMIC_DATABASE_GENERATOR`; this mapping makes task routing possible, but the current station `execute()` implementation remains a deliberate `NotImplementedError` placeholder until the scientific database-generation function is connected.
 
 ### Local Control Center login
 
