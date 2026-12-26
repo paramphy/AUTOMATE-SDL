@@ -110,9 +110,14 @@ def _configure_progress_writer(monkeypatch, tmp_path):
         lambda: {
             "routes": {
                 "sputtering": "DEPOSITION-PC",
+                "sulfurization": "SULFURIZATION-PC",
                 "hyperspectral": "HYPERSPECTRAL-PC",
             },
-            "operations": {},
+            "operations": {
+                "sputtering": "sputtering",
+                "sulfurization": "sulfurization",
+                "hyperspectral": "hyperspectral",
+            },
             "stations": {},
         },
     )
