@@ -793,6 +793,8 @@ def _campaign_import_test_config():
 def test_standalone_import_uses_descriptive_experiment_data_folder(
     tmp_path, monkeypatch
 ):
+    from pathlib import Path
+
     import pytest
     from fastapi import HTTPException
 
@@ -903,7 +905,7 @@ def test_import_descriptive_campaign_and_experiment_paths_without_changing_runti
             folder / "experiments" / experiment_name / "experiment_setup.yaml"
         )
         assert experiment.data_path == str(
-            tmp_path / "data" / campaign_name / experiment_name
+            tmp_path / "data" / f"{campaign_name}__{experiment_name}"
         )
         assert experiment.experiment_id.startswith("EXP_0001__")
 
@@ -914,7 +916,7 @@ def test_import_descriptive_campaign_and_experiment_paths_without_changing_runti
         task = db.query(Task).one()
         assert task.name == "Deposition (sputtering)"
         assert task.destination == (
-            f"data/{campaign_name}/{experiment_name}/"
+            f"data/{campaign_name}__{experiment_name}/"
             f"{experiment_name}_deposition"
         )
         assert task.status == "dispatch_pending"
@@ -1306,7 +1308,7 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
         experiment_name = "Cu-Zn-S_deposition_test"
         first_root = Path(first_exp.data_path)
         assert first_root == (
-            tmp_path / "data" / campaign_name / experiment_name
+            tmp_path / "data" / f"{campaign_name}__{experiment_name}"
         )
         first_root.mkdir(parents=True)
         first_marker = first_root / "first_run.txt"
@@ -1323,7 +1325,7 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
         )
         second_root = Path(second_exp.data_path)
         assert second_root == (
-            tmp_path / "data" / f"{campaign_name}__RUN2" / experiment_name
+            tmp_path / "data" / f"{campaign_name}__RUN2__{experiment_name}"
         )
         second_root.mkdir(parents=True)
         second_marker = second_root / "second_run.txt"
