@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 from time import perf_counter
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -196,10 +197,22 @@ def nomad_health_check():
             "checked_at": checked_at,
         }
 
-    # A one-record GET query verifies that the API responds without uploading
-    # or changing any NOMAD data. No token is sent or stored by this check.
-    check_url = f"{api_url}/entries?owner=all&page_size=1"
-    request = Request(check_url, headers={"Accept": "application/json"})
+    # NOMAD documents POST /entries/query for read-only Entry searches.
+    # Request only one public Entry ID; this never uploads or modifies data.
+    # No token is sent or stored by this connectivity check.
+    check_url = f"{api_url}/entries/query"
+    request_body = {
+        "owner": "public",
+        "query": {},
+        "pagination": {"page_size": 1},
+        "required": {"include": ["entry_id"]},
+    }
+    request = Request(
+        check_url,
+        data=json.dumps(request_body).encode("utf-8"),
+        headers={"Accept": "application/json", "Content-Type": "application/json"},
+        method="POST",
+    )
     started = perf_counter()
 
     try:
