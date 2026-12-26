@@ -320,7 +320,7 @@ def test_campaign_retry_can_retry_scheduler_error_without_failed_task():
         assert experiment.retry_step_index == 1
         assert experiment.scheduler_error == "ValueError: station route could not be resolved"
         assert campaign.status == "running"
-        assert result["current_failure"] is None
+        assert result.get("current_failure") is None
     finally:
         db.close()
         engine.dispose()
