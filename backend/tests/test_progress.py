@@ -274,6 +274,17 @@ def test_done_progress_records_completion_timestamps(monkeypatch, tmp_path):
                 completed_at=deposition_done,
             ),
             Task(
+                task_id="task-sulfurization-done",
+                step_id="POST_PROCESSING",
+                name="Post-processing (Sulfurization)",
+                task_type="sulfurization",
+                status="completed",
+                destination="data/EXP_0009__RUN2/EXP_0009__RUN2_sulfurization",
+                experiment_id=experiment.id,
+                started_at=datetime(2026, 12, 25, 16, 32, tzinfo=timezone.utc),
+                completed_at=datetime(2026, 12, 25, 16, 34, tzinfo=timezone.utc),
+            ),
+            Task(
                 task_id="task-hyperspectral-done",
                 step_id="HYPERSPECTRAL",
                 name="Hyperspectral characterization",
