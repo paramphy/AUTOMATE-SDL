@@ -174,6 +174,8 @@ All normal application configuration is maintained in `backend/config/orchestrat
 | `routes` | Maps experiment technique names to station IDs. |
 | `operations` | Maps techniques to the exact operation names implemented by the station agents. |
 
+Set `nomad.base_url` to the same NOMAD API base URL used by the Experiment Watcher. The dashboard checks it with a read-only `GET /info` request and sends no token.
+
 Relative local paths such as `data/sdl_control.db` are resolved relative to the `backend/` directory. Shared subdirectories are resolved relative to `shared_root`.
 
 ### Default station routing
@@ -455,7 +457,7 @@ For a real laboratory installation, set `demo_mode_enabled: false`. Demo records
 | **Data & Files** | Read-only display of NOMAD upload state from each experiment root's `experiment_manifest.json`. |
 | **Settings** | Static, read-only overview of application configuration. It does not edit settings or call a configuration API. |
 
-The **Data & Files** page reads `experiment_manifest.json` from each direct experiment folder under `shared_root/data`. It displays the experiment-level NOMAD upload and processing status and each measurement's detection, upload, archive, and Entry ID fields. Missing or invalid manifests are shown explicitly. The page does not query NOMAD or use SQLite for this view.
+The **Data & Files** page reads `experiment_manifest.json` from each direct experiment folder under `shared_root/data`. It summarizes uploaded experiments, active upload IDs, and errors, and provides a compact experiment list with expandable measurement details. Missing or invalid manifests are counted as errors. A separate read-only `GET /info` check reports whether the configured NOMAD server is reachable.
 
 ---
 
@@ -467,6 +469,7 @@ The main endpoints include:
 
 - `GET /api/v1/health`
 - `GET /api/v1/data/nomad-manifests`
+- `GET /api/v1/data/nomad-health`
 - `GET /api/v1/machines`
 - `GET /api/v1/instruments`
 - `GET /api/v1/experiments?offset=0&limit=10`
