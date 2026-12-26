@@ -1398,6 +1398,85 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
         engine.dispose()
 
 
+def test_campaign_replace_migrates_legacy_flat_experiment_roots(
+    tmp_path, monkeypatch
+):
+    from pathlib import Path
+
+    from app import services_orchestration as orchestration
+    from app.api.v1.endpoints import campaigns as campaign_api
+    from app.api.v1.endpoints.campaigns import CampaignImport
+    from app.models import Experiment
+
+    engine, db = _reservation_test_session()
+    campaign_id = "CMP_LEGACY_LAYOUT"
+    campaign_name = "Cu-Zn-S_legacy_layout"
+    experiment_name = "Cu-Zn-S_legacy_experiment"
+    folder = _write_campaign_import_fixture(
+        tmp_path,
+        folder_name=campaign_name,
+        campaign_id=campaign_id,
+        campaign_name=campaign_name,
+        experiment_name=experiment_name,
+    )
+    monkeypatch.setattr(campaign_api, "_campaign_root", lambda: tmp_path)
+    monkeypatch.setattr(campaign_api, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(campaign_api, "OUTPUT_DIRECTORY", "data")
+    monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(orchestration, "OUTPUT_DIRECTORY", "data")
+    monkeypatch.setattr(
+        orchestration, "load_config", lambda: _campaign_import_test_config()
+    )
+
+    try:
+        first = campaign_api.import_campaign(
+            CampaignImport(campaign_folder=folder.name), db
+        )
+        first_exp = (
+            db.query(Experiment)
+            .filter(Experiment.campaign_id == first["id"])
+            .one()
+        )
+
+        # Simulate a campaign imported by the older flat data-folder layout.
+        legacy_root = tmp_path / "data" / "EXP_LEGACY_001"
+        legacy_root.mkdir(parents=True)
+        legacy_marker = legacy_root / "old_measurement.txt"
+        legacy_marker.write_text("preserve legacy data", encoding="utf-8")
+        first_exp.data_path = str(legacy_root)
+        db.commit()
+
+        second = campaign_api.import_campaign(
+            CampaignImport(
+                campaign_folder=folder.name,
+                output_policy="replace_existing",
+            ),
+            db,
+        )
+        second_exp = (
+            db.query(Experiment)
+            .filter(Experiment.campaign_id == second["id"])
+            .one()
+        )
+
+        assert second["run_number"] == 2
+        assert second_exp.data_path == str(
+            tmp_path / "data" / f"{campaign_name}__RUN2" / experiment_name
+        )
+        assert not legacy_root.exists()
+
+        backups = list(
+            legacy_root.parent.glob(f"{legacy_root.name}.backup-run2-*")
+        )
+        assert len(backups) == 1
+        assert (backups[0] / "old_measurement.txt").read_text(
+            encoding="utf-8"
+        ) == "preserve legacy data"
+    finally:
+        db.close()
+        engine.dispose()
+
+
 def test_campaign_reimport_replace_is_blocked_while_prior_station_task_is_active(
     tmp_path, monkeypatch
 ):
