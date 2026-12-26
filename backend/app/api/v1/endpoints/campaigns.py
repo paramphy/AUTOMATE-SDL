@@ -188,6 +188,7 @@ def serialize_campaign(campaign: Campaign, db: Session):
         "current_experiment_id": campaign.current_experiment_id,
         "current_experiment": current,
         "current_experiment_detail": current_detail,
+        "current_failure": current_failure,
         "failure_policy": campaign.failure_policy,
         "stop_reason": campaign.stop_reason,
         "created_at": campaign.created_at.isoformat() if campaign.created_at else None,
