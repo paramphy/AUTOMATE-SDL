@@ -8,6 +8,7 @@ from app.services_orchestration import (
     is_output_conflict_task,
     output_conflict_message,
     parse_experiment_yaml,
+    validate_step_instruments,
     resolve_output_conflict,
     SHARED_ROOT,
     utcnow,
@@ -60,7 +61,8 @@ def list_experiments(offset: int = 0, limit: int = 10, db: Session = Depends(get
 @router.post("/import", status_code=201)
 def import_experiment(payload: ExperimentImport, db: Session = Depends(get_db)):
     try:
-        doc, _ = parse_experiment_yaml(payload.yaml_text)
+        doc, steps = parse_experiment_yaml(payload.yaml_text)
+        validate_step_instruments(steps)
     except Exception as exc:
         raise HTTPException(422, str(exc))
     experiment_id = str(doc["experiment_id"])
@@ -222,10 +224,9 @@ def retry(experiment_id: str, db: Session = Depends(get_db)):
         or has_output_conflict_marker(latest)
     ):
         raise HTTPException(409, "No failed task or scheduler error is available to retry.")
-    if scheduler_retry:
-        # No task record was created for the failed scheduling attempt.
-        e.retry_step_index = e.current_step_index
-    else:
+    # Scheduler-error retries preserve retry_step_index. For a first attempt it
+    # is already None, so the scheduler naturally uses current_step_index.
+    if not scheduler_retry:
         if latest.status == "blocked":
             latest.status = "cancelled"
         db.add(TaskEvent(

@@ -317,10 +317,222 @@ def test_campaign_retry_can_retry_scheduler_error_without_failed_task():
         db.refresh(experiment)
         db.refresh(campaign)
         assert experiment.status == "running"
-        assert experiment.retry_step_index == 1
+        assert experiment.retry_step_index is None
         assert experiment.scheduler_error == "ValueError: station route could not be resolved"
         assert campaign.status == "running"
         assert result.get("current_failure") is None
+    finally:
+        db.close()
+        engine.dispose()
+
+
+
+def test_checked_in_technique_map_resolves_demo_and_thermodynamic_steps(monkeypatch):
+    from copy import deepcopy
+
+    from app.core.config import APP_CONFIG
+    from app import services_orchestration as orchestration
+
+    config = deepcopy(APP_CONFIG)
+    config.setdefault("settings", {})["demo_mode_enabled"] = True
+    monkeypatch.setattr(orchestration, "load_config", lambda: config)
+
+    source = """\
+experiment_id: EXP_CONFIG_MAPPING
+materials: {}
+synthesis:
+  deposition:
+    enabled: false
+  post_processing:
+    enabled: false
+characterization:
+  - technique: demo_measurement
+    enabled: true
+  - technique: demo_analysis
+    enabled: true
+  - technique: demo_measurement
+    enabled: true
+    machine_id: DEMO-PC
+    instrument_id: DEMO-INSTRUMENT-A
+  - technique: demo_measurement
+    enabled: true
+    machine_id: DEMO-PC
+    instrument_id: DEMO-INSTRUMENT-B
+  - technique: thermodynamic_database_generation
+    enabled: true
+"""
+
+    _, steps = orchestration.parse_experiment_yaml(source)
+    assert [orchestration._resolve_step_instrument(step) for step in steps] == [
+        "DEMO-INSTRUMENT",
+        "DEMO-INSTRUMENT",
+        "DEMO-INSTRUMENT-A",
+        "DEMO-INSTRUMENT-B",
+        "THERMODYNAMIC_DATABASE_GENERATOR",
+    ]
+
+
+def test_import_validation_rejects_a_technique_mapped_to_another_station_instrument(monkeypatch):
+    from app import services_orchestration as orchestration
+
+    config = {
+        "routes": {
+            "sputtering": "DEPOSITION-PC",
+            "demo_measurement": "DEMO-PC",
+        },
+        "operations": {
+            "sputtering": "sputtering",
+            "demo_measurement": "demo_measurement",
+        },
+        "technique_instruments": {
+            "sputtering": "SPUTTERING",
+            "demo_measurement": "NOT-REGISTERED",
+        },
+        "stations": {
+            "DEPOSITION-PC": {"instruments": ["SPUTTERING"]},
+            "DEMO-PC": {"instruments": ["DEMO-INSTRUMENT"]},
+        },
+        "settings": {"demo_mode_enabled": True},
+    }
+    monkeypatch.setattr(orchestration, "load_config", lambda: config)
+
+    source = """\
+experiment_id: EXP_BAD_INSTRUMENT_MAPPING
+materials: {}
+synthesis:
+  deposition:
+    enabled: true
+    method: sputtering
+  post_processing:
+    enabled: false
+characterization:
+  - technique: demo_measurement
+    enabled: true
+"""
+
+    _, steps = orchestration.parse_experiment_yaml(source)
+    with pytest.raises(ValueError, match="No configured instrument matches workflow technique"):
+        orchestration.validate_step_instruments(steps)
+
+
+@pytest.mark.parametrize("retry_path", ["campaign", "standalone"])
+def test_second_retry_after_scheduler_error_resends_failed_final_step(
+    monkeypatch, tmp_path, retry_path
+):
+    from app import services_orchestration as orchestration
+    from app.api.v1.endpoints import campaigns as campaign_api
+    from app.api.v1.endpoints import experiments as experiment_api
+
+    engine, db = _session()
+    config = {
+        "routes": {
+            "sputtering": "DEPOSITION-PC",
+            "sulfurization": "SULFURIZATION-PC",
+        },
+        "operations": {
+            "sputtering": "sputtering",
+            "sulfurization": "sulfurization",
+        },
+        "technique_instruments": {
+            "sputtering": "SPUTTERING",
+            "sulfurization": "SULFURIZATION",
+        },
+        "stations": {
+            "DEPOSITION-PC": {"instruments": ["SPUTTERING"]},
+            "SULFURIZATION-PC": {"instruments": ["SULFURIZATION"]},
+        },
+        "settings": {"demo_mode_enabled": False},
+    }
+    monkeypatch.setattr(orchestration, "load_config", lambda: config)
+    monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
+    monkeypatch.setattr(orchestration, "OUTPUT_DIRECTORY", "data")
+    monkeypatch.setattr(
+        orchestration, "_station_is_ready", lambda db, machine_id, instrument_id: True
+    )
+
+    try:
+        deposition_machine = Machine(machine_id="DEPOSITION-PC", name="Deposition PC")
+        sulfurization_machine = Machine(machine_id="SULFURIZATION-PC", name="Sulfurization PC")
+        db.add_all([deposition_machine, sulfurization_machine])
+        db.flush()
+
+        campaign = None
+        if retry_path == "campaign":
+            campaign = Campaign(
+                campaign_id="CMP_SECOND_RETRY",
+                name="Second retry",
+                status="needs_attention",
+                failure_policy="pause",
+                current_experiment_id="EXP_SECOND_RETRY",
+            )
+            db.add(campaign)
+            db.flush()
+
+        source_yaml = """\
+experiment_id: EXP_SECOND_RETRY
+materials: {}
+synthesis:
+  deposition:
+    enabled: true
+    method: sputtering
+  post_processing:
+    enabled: true
+    method: sulfurization
+characterization: []
+"""
+        experiment = Experiment(
+            experiment_id="EXP_SECOND_RETRY",
+            name="Second retry regression",
+            campaign_id=campaign.id if campaign else None,
+            campaign_order=1 if campaign else None,
+            status="needs_attention",
+            current_step_index=2,
+            retry_step_index=1,
+            scheduler_error="ConnectionError: temporary scheduling failure",
+            data_path="data/EXP_SECOND_RETRY",
+            source_yaml=source_yaml,
+        )
+        db.add(experiment)
+        db.flush()
+
+        failed_task = Task(
+            task_id="task-EXP_SECOND_RETRY-002-failed",
+            step_id="POST_PROCESSING",
+            name="Sulfurization",
+            status="failed",
+            machine_id=sulfurization_machine.id,
+            instrument_id="SULFURIZATION",
+            experiment_id=experiment.id,
+        )
+        db.add(failed_task)
+        db.commit()
+
+        if retry_path == "campaign":
+            campaign_api.retry_experiment(
+                "CMP_SECOND_RETRY", "EXP_SECOND_RETRY", db
+            )
+        else:
+            experiment_api.retry("EXP_SECOND_RETRY", db)
+
+        db.refresh(experiment)
+        assert experiment.status == "running"
+        # The second Retry must not overwrite the first Retry's target (step 1).
+        assert experiment.retry_step_index == 1
+
+        assert orchestration._safe_create_next_task(db, experiment)
+        db.flush()
+        retried_task = (
+            db.query(Task)
+            .filter(Task.experiment_id == experiment.id)
+            .order_by(Task.id.desc())
+            .first()
+        )
+        assert retried_task.task_id != failed_task.task_id
+        assert retried_task.step_id == "POST_PROCESSING"
+        assert retried_task.status == "dispatch_pending"
+        assert experiment.status == "running"
+        assert experiment.retry_step_index is None
+        assert experiment.current_step_index == 2
     finally:
         db.close()
         engine.dispose()

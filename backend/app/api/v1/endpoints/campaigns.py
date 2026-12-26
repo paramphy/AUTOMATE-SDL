@@ -19,6 +19,7 @@ from app.services_orchestration import (
     is_output_conflict_task,
     output_conflict_message,
     parse_experiment_yaml,
+    validate_step_instruments,
     resolve_output_conflict,
     cancel_unissued_task,
     utcnow,
@@ -474,7 +475,8 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
                     f"but setup YAML has {yaml_name!r}."
                 )
             experiment_name = manifest_name or yaml_name or source_id
-            parse_experiment_yaml(source_yaml)
+            _, steps = parse_experiment_yaml(source_yaml)
+            validate_step_instruments(steps)
             prepared.append((source_id, experiment_name, source_yaml, order, source_path))
     except Exception as exc:
         raise HTTPException(422, f"Campaign validation failed: {exc}")
@@ -841,11 +843,9 @@ def retry_experiment(campaign_id: str, experiment_id: str, db: Session = Depends
     ):
         raise HTTPException(409, "No failed task or scheduler error is available to retry.")
 
-    if scheduler_retry:
-        # Scheduler failures happen before a new Task record is necessarily
-        # created. current_step_index still points at the uncreated step.
-        exp.retry_step_index = exp.current_step_index
-    else:
+    # Scheduler-error retries preserve retry_step_index. For a first attempt it
+    # is already None, so the scheduler naturally uses current_step_index.
+    if not scheduler_retry:
         # A blocked attempt is explicitly abandoned when the operator requests a retry.
         if failed_task.status == "blocked":
             failed_task.status = "cancelled"
