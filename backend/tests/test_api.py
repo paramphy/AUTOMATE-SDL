@@ -29,7 +29,7 @@ def test_local_sdl_login_protects_api_and_records_actions(monkeypatch):
     from app.core import auth as auth_module
     from app.database import session as database_session
     from app.database.session import Base
-    from app.models import AuditLog
+    from app.models import AuditLog, User
 
     # This test must never initialize the lab database or start the real scheduler.
     engine = create_engine(
@@ -50,6 +50,20 @@ def test_local_sdl_login_protects_api_and_records_actions(monkeypatch):
     monkeypatch.setattr(main_module, "ensure_schema", lambda: None)
     monkeypatch.setattr(app.state, "disable_scheduler", True, raising=False)
 
+    # Simulate a pre-auth placeholder user row with no usable password hash.
+    legacy_db = test_session_local()
+    legacy_db.add(
+        User(
+            username="SDL",
+            display_name="Legacy placeholder",
+            role="researcher",
+            is_active=True,
+            password_hash=None,
+        )
+    )
+    legacy_db.commit()
+    legacy_db.close()
+
     try:
         with TestClient(app) as test_client:
             assert test_client.get("/api/v1/health").status_code == 200
@@ -69,6 +83,9 @@ def test_local_sdl_login_protects_api_and_records_actions(monkeypatch):
             assert setup.status_code == 201
             assert setup.json()["user"]["username"] == "SDL"
             assert "httponly" in setup.headers.get("set-cookie", "").lower()
+            upgraded_user = test_session_local().query(User).filter_by(username="SDL").one()
+            assert upgraded_user.role == "admin"
+            assert upgraded_user.password_hash is not None
             assert test_client.get("/api/v1/auth/setup-status").json() == {
                 "setup_required": False
             }

@@ -41,7 +41,12 @@ class ChangePasswordRequest(BaseModel):
 
 @router.get("/setup-status")
 def setup_status(db: Session = Depends(get_db)):
-    return {"setup_required": db.query(User.id).limit(1).first() is None}
+    configured_user = (
+        db.query(User.id)
+        .filter(User.is_active.is_(True), User.password_hash.isnot(None))
+        .first()
+    )
+    return {"setup_required": configured_user is None}
 
 
 @router.post("/setup", status_code=201)
@@ -51,20 +56,36 @@ def initial_setup(
     response: Response,
     db: Session = Depends(get_db),
 ):
-    if db.query(User.id).limit(1).first() is not None:
+    configured_user = (
+        db.query(User.id)
+        .filter(User.is_active.is_(True), User.password_hash.isnot(None))
+        .first()
+    )
+    if configured_user is not None:
         raise HTTPException(
             status_code=409,
             detail="Initial setup has already been completed. Sign in instead.",
         )
 
-    user = User(
-        username=payload.username.strip(),
-        display_name=(payload.display_name or payload.username).strip(),
-        role="admin",
-        is_active=True,
-        password_hash=hash_password(payload.password),
-    )
-    db.add(user)
+    username = payload.username.strip()
+    display_name = (payload.display_name or payload.username).strip()
+    user = db.query(User).filter_by(username=username).first()
+    if user is None:
+        user = User(
+            username=username,
+            display_name=display_name,
+            role="admin",
+            is_active=True,
+            password_hash=hash_password(payload.password),
+        )
+        db.add(user)
+    else:
+        # Upgrade a legacy placeholder user row instead of leaving it unable
+        # to authenticate while also preventing setup from creating duplicates.
+        user.display_name = display_name
+        user.role = "admin"
+        user.is_active = True
+        user.password_hash = hash_password(payload.password)
     try:
         db.commit()
         db.refresh(user)
