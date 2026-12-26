@@ -798,6 +798,7 @@ def test_standalone_import_uses_descriptive_experiment_data_folder(
     import pytest
     from fastapi import HTTPException
 
+    from app import services_orchestration as orchestration
     from app.api.v1.endpoints import experiments as experiment_api
     from app.api.v1.endpoints.experiments import ExperimentImport
     from app.models import Experiment
@@ -814,13 +815,17 @@ materials:
   stoichiometry: {{}}
 synthesis:
   deposition:
-    enabled: false
+    enabled: true
+    method: sputtering
   post_processing:
     enabled: false
 characterization: []
 """
     monkeypatch.setattr(experiment_api, "SHARED_ROOT", tmp_path)
     monkeypatch.setattr(experiment_api, "OUTPUT_DIRECTORY", "data")
+    monkeypatch.setattr(
+        orchestration, "load_config", lambda: _campaign_import_test_config()
+    )
 
     try:
         result = experiment_api.import_experiment(ExperimentImport(yaml_text=source_yaml), db)
