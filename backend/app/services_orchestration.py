@@ -198,7 +198,6 @@ def _task_output_destination(exp: Experiment, experiment_type: str) -> str:
 
 _PROGRESS_FILE_NAME = "progress.yaml"
 _PROGRESS_ACTIVE_TASK_STATUSES = {"pending", "waiting_for_operator", "running", "blocked"}
-_PROGRESS_TERMINAL_EXPERIMENT_STATUSES = {"completed", "skipped", "stopped", "aborted"}
 
 
 def _progress_iso(value):
@@ -305,10 +304,16 @@ def write_experiment_progress(db: Session, exp: Experiment) -> Path:
                 "in_progress",
                 "failed",
                 "blocked",
+                "cancelled",
             }
         ),
         None,
     )
+    if current_step is None and exp.status in {"running", "paused", "stopped", "needs_attention"}:
+        current_step = next(
+            (step for step in step_records if step["status"] == "not_started"),
+            None,
+        )
 
     campaign_record = None
     if exp.campaign is not None:
