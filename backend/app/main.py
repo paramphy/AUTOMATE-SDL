@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api.v1.endpoints import health, instruments, machines, experiments, tasks, demo, campaigns
+from app.api.v1.endpoints import health, instruments, machines, experiments, tasks, demo, campaigns, data
 from app.services_orchestration import start_monitor
 from app.database.schema_compat import ensure_schema
 
@@ -22,6 +22,7 @@ app.include_router(machines.router,prefix="/api/v1/machines",tags=["Machines"])
 app.include_router(instruments.router,prefix="/api/v1/instruments",tags=["Instruments"])
 app.include_router(experiments.router,prefix="/api/v1/experiments",tags=["Experiments"])
 app.include_router(campaigns.router,prefix="/api/v1/campaigns",tags=["Campaigns"])
+app.include_router(data.router,prefix="/api/v1/data",tags=["Data"])
 app.include_router(tasks.router,prefix="/api/v1/tasks",tags=["Tasks"])
 app.include_router(demo.router,prefix="/api/v1/demo",tags=["Demo simulator"])
 @app.get("/")
