@@ -208,7 +208,7 @@ def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp
         engine.dispose()
 
 
-def test_stopped_progress_keeps_already_issued_station_task_visible(monkeypatch, tmp_path):
+def test_stopped_progress_marks_unfinished_steps(monkeypatch, tmp_path):
     engine, db = _progress_session()
     _configure_progress_writer(monkeypatch, tmp_path)
     try:
@@ -313,7 +313,7 @@ def test_legacy_areal_density_is_omitted_from_progress_file(monkeypatch, tmp_pat
         _, experiment = _add_progress_experiment(db)
         experiment.source_yaml = SOURCE_YAML.replace(
             "stoichiometry: {Cu: 0.85, Zn: 0.15}",
-            "stoichiometry: {Cu: 0.85, Zn: 0.15}\\n  areal_density: 725.5",
+            "stoichiometry: {Cu: 0.85, Zn: 0.15}\n  areal_density: 725.5",
         )
 
         path = orchestration.write_experiment_progress(db, experiment)
