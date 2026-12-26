@@ -173,7 +173,6 @@ All normal application configuration is maintained in `backend/config/orchestrat
 | `stations` | Registered machine IDs and the instruments associated with each station. |
 | `routes` | Maps experiment technique names to station IDs. |
 | `operations` | Maps techniques to the exact operation names implemented by the station agents. |
-| `nomad` | Optional NOMAD API base URL and timeout used only by the read-only health check. |
 
 Relative local paths such as `data/sdl_control.db` are resolved relative to the `backend/` directory. Shared subdirectories are resolved relative to `shared_root`.
 
@@ -444,23 +443,10 @@ For a real laboratory installation, set `demo_mode_enabled: false`. Demo records
 | **Machines** | View machine registration and heartbeat state. |
 | **Instruments** | View instrument health and heartbeat details. |
 | **Tasks & Queue** | Inspect station tasks and their status. |
-| **Data** | Read-only SQLite campaign and experiment catalogue, plus a NOMAD API connectivity check. No upload or database-edit actions are provided. |
+| **Data & Files** | Read-only display of NOMAD upload state from each experiment root's `experiment_manifest.json`. |
 | **Settings** | Static, read-only overview of application configuration. It does not edit settings or call a configuration API. |
 
-The **Data** page has two read-only views:
-
-- **Local database:** campaign runs and experiment records read from the existing SQLite database, including selected sample/material metadata parsed from each stored experiment YAML. Records can be searched and paginated. No database mutation actions are exposed.
-- **NOMAD:** a connectivity check against the configured NOMAD Entries API. It sends a single `POST /entries/query` request for at most one public Entry ID and does not upload, edit, or delete NOMAD data. A successful check indicates read API availability; it does not test upload permissions.
-
-Configure the deployment-specific NOMAD API base URL in `backend/config/orchestration_config.yaml`:
-
-```yaml
-nomad:
-  api_url: "https://<your-nomad-deployment>/<prefix>/api/v1"
-  timeout_seconds: 5
-```
-
-Leave `api_url` empty to disable the external health check until the correct deployment URL is known. The backend reports NOMAD as not configured rather than assuming a default deployment.
+The **Data & Files** page reads `experiment_manifest.json` from each direct experiment folder under `shared_root/data`. It displays the experiment-level NOMAD upload and processing status and each measurement's detection, upload, archive, and Entry ID fields. Missing or invalid manifests are shown explicitly. The page does not query NOMAD or use SQLite for this view.
 
 ---
 
@@ -471,8 +457,7 @@ Interactive API documentation is available at `http://localhost:8000/docs`.
 The main endpoints include:
 
 - `GET /api/v1/health`
-- `GET /api/v1/data/overview?offset=0&limit=25&q=`
-- `GET /api/v1/data/nomad-health`
+- `GET /api/v1/data/nomad-manifests`
 - `GET /api/v1/machines`
 - `GET /api/v1/instruments`
 - `GET /api/v1/experiments?offset=0&limit=10`
