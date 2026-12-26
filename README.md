@@ -320,9 +320,15 @@ Orchestration/
 │   └── instruments/
 │       └── <INSTRUMENT_ID>.json
 └── data/
-    └── <RUNTIME_EXPERIMENT_ID>/
+    ├── <STANDALONE_EXPERIMENT_NAME>/
+    │   ├── experiment_progress.yaml
+    │   └── <EXPERIMENT_NAME>_<TECHNIQUE>/
+    ├── <CAMPAIGN_NAME>__<EXPERIMENT_NAME>/
+    │   ├── experiment_progress.yaml
+    │   └── <EXPERIMENT_NAME>_<TECHNIQUE>/
+    └── <CAMPAIGN_NAME>__RUN2__<EXPERIMENT_NAME>/
         ├── experiment_progress.yaml
-        └── <RUNTIME_EXPERIMENT_ID>_<TECHNIQUE>/
+        └── <EXPERIMENT_NAME>_<TECHNIQUE>/
 ```
 
 The orchestrator publishes task instruction JSON files under instructions/<MACHINE_ID>/. Each station agent checks both machine_id and instrument_id in an instruction before claiming it, so multiple agents on one PC cannot consume each other's tasks. Agents publish task status JSON files under status/<MACHINE_ID>/.
@@ -330,6 +336,8 @@ The orchestrator publishes task instruction JSON files under instructions/<MACHI
 When a target station or instrument has no fresh heartbeat, the task remains visible as waiting_for_station. Once both machine and instrument heartbeats are fresh, the orchestrator commits a dispatch intent before publishing the instruction. A recovery pass reconciles the stable task ID against instruction, claimed, and status files so a scheduler restart does not create a second physical attempt. A fresh heartbeat from any configured instrument also confirms that the shared host is alive; one instrument process is not the sole owner of machine liveness. Station agents refresh heartbeat files from a background thread while operator dialogs or instrument operations block the main loop.
 
 Station agents do not connect to the Control Center database or API. The shared-folder protocol is their communication channel.
+
+**Experiment data roots remain direct children of `data/`** so the read-only NOMAD dashboard can continue discovering each root's `experiment_manifest.json`. Standalone imports use the sanitized `experiment_name` (falling back to `name`, `description`, then the experiment ID). Campaign imports use `<CAMPAIGN_NAME>__<EXPERIMENT_NAME>` for the first run and `<CAMPAIGN_NAME>__RUN<n>__<EXPERIMENT_NAME>` for later `new_folder` runs. Measurement folders are named `<EXPERIMENT_NAME>_<TECHNIQUE>`. Internal runtime experiment IDs remain unchanged for database records, task identity, and station instructions. Existing persisted data paths are not automatically renamed or moved.
 
 Each experiment data root also contains an orchestrator-managed `experiment_progress.yaml`. The file retains the original experiment definition at the document root, including sample ID and sample metadata, all material elements and stoichiometry values, deposition and post-processing parameters, temperatures, pressures, rates, gas settings, recipe references, characterization settings, campaign definition, experiment name, and other source fields. The obsolete `materials.areal_density` field is not written. The orchestrator adds a compact `progress` section without replacing or summarizing the experimental definition.
 
@@ -401,12 +409,12 @@ The backend reads the campaign master and imports the experiments listed in `exp
 
 | Policy | Behaviour |
 |---|---|
-| **Create a new data folder** (`new_folder`) | Creates new runtime experiment IDs and new output roots. Previous run data is kept untouched. This is the recommended default. |
-| **Reuse latest data folder** (`replace_existing`) | Moves the previous output folders to sibling backup folders before reusing the data roots. Previous files are preserved. This is refused while an older run has pending, operator-waiting, running, or blocked station tasks. |
+| **Create a new data folder** (`new_folder`) | Creates new runtime experiment IDs and descriptive experiment roots directly under `data/`. Later runs receive a `__RUN<n>` suffix. Previous run data is kept untouched. This is the recommended default. |
+| **Reuse latest data folder** (`replace_existing`) | Moves the latest run's experiment roots to sibling backup folders before reusing those same roots. Previous files are preserved. This is refused while an older run has pending, operator-waiting, running, or blocked station tasks. |
 
 If a task's output directory already exists, the Control Center raises an output-conflict decision. The operator can move the existing output to a backup and continue, or stop that experiment. The application does not silently overwrite existing output.
 
-The first import keeps the source campaign ID as its execution campaign ID for compatibility. Subsequent imports receive distinct execution campaign IDs. Station instructions retain the original source campaign ID and also include the separate campaign run ID.
+The first import keeps the source campaign ID as its execution campaign ID for compatibility. Subsequent imports receive distinct execution campaign IDs. Station instructions retain the original source campaign ID and also include the separate campaign run ID. If sanitizing two experiment names would produce the same folder name, the import is rejected rather than merging their output. A new import also refuses to use a descriptive folder that already exists outside the selected reuse policy.
 
 ### Scheduling and failure handling
 
