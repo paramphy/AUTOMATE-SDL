@@ -486,7 +486,7 @@ The main endpoints include:
 - `POST /api/v1/auth/login` (public)
 - `GET /api/v1/auth/me` and `POST /api/v1/auth/logout` (authenticated)
 - `GET /api/v1/data/nomad-manifests` (authenticated)
-- `GET /api/v1/data/nomad-health`
+- `GET /api/v1/data/nomad-health` (authenticated)
 - `GET /api/v1/machines`
 - `GET /api/v1/instruments`
 - `GET /api/v1/experiments?offset=0&limit=10`
