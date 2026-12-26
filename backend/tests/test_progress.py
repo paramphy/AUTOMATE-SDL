@@ -324,3 +324,34 @@ def test_legacy_areal_density_is_omitted_from_progress_file(monkeypatch, tmp_pat
     finally:
         db.close()
         engine.dispose()
+
+
+
+def test_pending_station_task_is_not_marked_as_started(monkeypatch, tmp_path):
+    engine, db = _progress_session()
+    _configure_progress_writer(monkeypatch, tmp_path)
+    try:
+        _, experiment = _add_progress_experiment(db, status="running")
+        db.add(Task(
+            task_id="task-deposition-pending",
+            step_id="DEPOSITION",
+            name="Deposition (Sputtering)",
+            task_type="sputtering",
+            status="pending",
+            destination="data/EXP_0009__RUN2/EXP_0009__RUN2_sputtering",
+            experiment_id=experiment.id,
+        ))
+        db.flush()
+
+        path = orchestration.write_experiment_progress(db, experiment)
+        progress = yaml.safe_load(path.read_text(encoding="utf-8"))["progress"]
+
+        # The experiment workflow has started, but the station task is still
+        # pending (e.g. waiting for sample loading confirmation).
+        assert progress["started"] is True
+        assert progress["steps"][0]["started"] is False
+        assert progress["steps"][0]["done"] is False
+        assert progress["steps"][0]["stopped"] is False
+    finally:
+        db.close()
+        engine.dispose()
