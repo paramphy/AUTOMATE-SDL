@@ -57,7 +57,7 @@ stations:
     instruments: [PROFILOMETRY]
   DEMO-PC:
     name: Demo Machine
-    instruments: [DEMO-INSTRUMENT]
+    instruments: [DEMO-INSTRUMENT, DEMO-INSTRUMENT-A, DEMO-INSTRUMENT-B]
 
   SIMULATION-PC:
     name: Simulation Machine
@@ -79,6 +79,24 @@ routes:
   demo_measurement: DEMO-PC
   demo_analysis: DEMO-PC
   thermodynamic_database_generation: SIMULATION-PC
+
+# Map workflow techniques/operations to exact instrument IDs registered above.
+# Explicit characterization.instrument_id values take precedence, but must belong
+# to the selected station. Unmapped techniques still use safe exact ID matching.
+technique_instruments:
+  sputtering: SPUTTERING
+  sulfurization: SULFURIZATION
+  hyperspectral: HYPERSPECTRAL
+  raman: RAMAN
+  sheet_resistance: SHEET_RESISTANCE
+  xrd: XRD
+  sem_eds: SEM_EDS
+  profilometry: PROFILOMETRY
+  thorcam: THORCAM
+  thorlabs_camera: THORCAM
+  demo_measurement: DEMO-INSTRUMENT
+  demo_analysis: DEMO-INSTRUMENT
+  thermodynamic_database_generation: THERMODYNAMIC_DATABASE_GENERATOR
 
 # Map experiment techniques to exact operation names registered by station agents.
 operations:
