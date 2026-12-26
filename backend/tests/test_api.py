@@ -9,6 +9,17 @@ def test_health():
     assert response.json()["status"] == "ok"
 
 
+def test_password_hash_is_salted_and_verified():
+    from app.core.auth import hash_password, verify_password
+
+    first_hash = hash_password("SDL")
+    second_hash = hash_password("SDL")
+
+    assert first_hash != second_hash
+    assert verify_password("SDL", first_hash)
+    assert not verify_password("wrong", first_hash)
+
+
 def test_local_sdl_login_protects_api_and_records_actions():
     from fastapi.testclient import TestClient
     from app.database.session import SessionLocal
