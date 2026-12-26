@@ -1,3 +1,4 @@
+import json
 from urllib.error import HTTPError
 
 from sqlalchemy import create_engine
@@ -148,7 +149,7 @@ def test_nomad_health_reports_not_configured(monkeypatch):
     assert result["http_status"] is None
 
 
-def test_nomad_health_uses_read_only_entries_get(monkeypatch):
+def test_nomad_health_uses_read_only_entries_query(monkeypatch):
     calls = []
 
     class FakeResponse:
@@ -161,7 +162,7 @@ def test_nomad_health_uses_read_only_entries_get(monkeypatch):
             return False
 
     def fake_urlopen(request, timeout):
-        calls.append((request.full_url, request.get_method(), timeout))
+        calls.append((request.full_url, request.get_method(), timeout, json.loads(request.data.decode('utf-8'))))
         return FakeResponse()
 
     monkeypatch.setattr(data_api, "APP_CONFIG", {
@@ -180,6 +181,12 @@ def test_nomad_health_uses_read_only_entries_get(monkeypatch):
         "https://nomad.example.org/api/v1/entries/query",
         "POST",
         3.0,
+        {
+            "owner": "public",
+            "query": {},
+            "pagination": {"page_size": 1},
+            "required": {"include": ["entry_id"]},
+        },
     )]
 
 
