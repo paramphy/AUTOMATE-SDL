@@ -196,7 +196,7 @@ def _task_output_destination(exp: Experiment, experiment_type: str) -> str:
 
 
 
-_PROGRESS_FILE_NAME = "progress.yaml"
+_PROGRESS_FILE_NAME = "experiment_progress.yaml"
 _PROGRESS_ACTIVE_TASK_STATUSES = {"pending", "waiting_for_operator", "running", "blocked"}
 
 
@@ -240,16 +240,16 @@ def _progress_task_record(task: Task) -> dict[str, Any]:
 
 
 def write_experiment_progress(db: Session, exp: Experiment) -> Path:
-    """Write a self-contained setup + execution-progress snapshot for one experiment.
+    """Write the complete imported experiment definition plus live progress.
 
-    The original experiment YAML remains unchanged in the database and in the
-    Campaign Manager source folder. This generated file is a snapshot in the
-    experiment's data root and is owned by the orchestrator.
+    Every source YAML key and nested value is retained at the document root.
+    Only the orchestrator-managed progress section is added or refreshed.
     """
     data_root = _experiment_data_root(exp)
     progress_path = data_root / _PROGRESS_FILE_NAME
 
     source_doc, planned_steps = parse_experiment_yaml(exp.source_yaml or "")
+    # Keep the entire source definition, not a reduced reconstruction of it.
     document = dict(source_doc)
 
     tasks = (
@@ -262,11 +262,102 @@ def write_experiment_progress(db: Session, exp: Experiment) -> Path:
     for task in tasks:
         tasks_by_step.setdefault(str(task.step_id or ""), []).append(task)
 
+    now = utcnow()
+    previous_document = None
+    previous_progress: dict[str, Any] = {}
+    if progress_path.is_file():
+        try:
+            previous_document = yaml.safe_load(
+                progress_path.read_text(encoding="utf-8")
+            ) or {}
+            if isinstance(previous_document, dict):
+                previous_progress = previous_document.get("progress") or {}
+                if not isinstance(previous_progress, dict):
+                    previous_progress = {}
+            else:
+                previous_document = None
+        except (OSError, yaml.YAMLError):
+            previous_document = None
+            previous_progress = {}
+
+    previous_status = previous_progress.get("status")
+    status_changed_at = (
+        previous_progress.get("status_changed_at")
+        if previous_status == exp.status
+        else now.isoformat()
+    )
+
+    # Retain the time of the last Stop even after the experiment is reopened.
+    stopped_at = previous_progress.get("stopped_at")
+    if exp.status == "stopped" and previous_status != "stopped":
+        stopped_at = now.isoformat()
+
+    started_tasks = [
+        task for task in tasks
+        if task.started_at is not None or task.status in {"running", "completed"}
+    ]
+    started_at_values = [task.started_at for task in tasks if task.started_at]
+    if not started_at_values:
+        # Older station status records may omit started_at. In that case the
+        # task creation timestamp is the best available approximation.
+        started_at_values = [
+            task.created_at for task in started_tasks if task.created_at
+        ]
+    started_at = (
+        min(started_at_values).isoformat()
+        if started_at_values
+        else previous_progress.get("started_at")
+    )
+    started = bool(started_tasks) or bool(previous_progress.get("started"))
+
+    completed_task_times = [task.completed_at for task in tasks if task.completed_at]
+    done_at = (
+        max(completed_task_times).isoformat()
+        if exp.status == "completed" and completed_task_times
+        else (
+            previous_progress.get("done_at")
+            if exp.status == "completed"
+            else None
+        )
+    )
+
     step_records = []
     for step_index, step in enumerate(planned_steps, start=1):
         step_id = str(step["step_id"])
         attempts = tasks_by_step.get(step_id, [])
         latest = attempts[-1] if attempts else None
+        step_status = _progress_task_state(latest.status) if latest else "not_started"
+        step_done = bool(latest and latest.status == "completed")
+
+        step_started_tasks = [
+            task for task in attempts
+            if task.started_at is not None or task.status in {"running", "completed"}
+        ]
+        step_started_values = [
+            task.started_at for task in attempts if task.started_at
+        ]
+        if not step_started_values:
+            step_started_values = [
+                task.created_at for task in step_started_tasks if task.created_at
+            ]
+        step_started_at = (
+            min(step_started_values).isoformat()
+            if step_started_values
+            else None
+        )
+        step_done_at = (
+            latest.completed_at.isoformat()
+            if step_done and latest and latest.completed_at
+            else None
+        )
+        # This means the orchestrator workflow was stopped before this step
+        # was completed. station_status remains authoritative for a task
+        # already issued which may still be running locally.
+        step_stopped = bool(exp.status == "stopped" and not step_done)
+        step_has_active_station_task = any(
+            task.status in _PROGRESS_ACTIVE_TASK_STATUSES for task in attempts
+        )
+
         step_records.append({
             "order": step_index,
             "step_id": step_id,
@@ -275,7 +366,16 @@ def write_experiment_progress(db: Session, exp: Experiment) -> Path:
             "experiment_type": step.get("experiment_type"),
             "machine_id": step.get("machine_id"),
             "instrument_id": step.get("instrument_id"),
-            "status": _progress_task_state(latest.status) if latest else "not_started",
+            "status": step_status,
+            "started": bool(step_started_tasks),
+            "started_at": step_started_at,
+            "stopped": step_stopped,
+            "stopped_at": stopped_at if step_stopped else None,
+            "done": step_done,
+            "done_at": step_done_at,
+            "station_task_may_continue_after_stop": bool(
+                step_stopped and step_has_active_station_task
+            ),
             "attempt_count": len(attempts),
             "attempts": [_progress_task_record(task) for task in attempts],
         })
@@ -330,60 +430,18 @@ def write_experiment_progress(db: Session, exp: Experiment) -> Path:
     active_station_tasks = [
         task for task in tasks if task.status in _PROGRESS_ACTIVE_TASK_STATUSES
     ]
-    now = utcnow()
-    previous_document = None
-    previous_progress = {}
-    if progress_path.is_file():
-        try:
-            previous_document = yaml.safe_load(
-                progress_path.read_text(encoding="utf-8")
-            ) or {}
-            if isinstance(previous_document, dict):
-                previous_progress = previous_document.get("progress") or {}
-                if not isinstance(previous_progress, dict):
-                    previous_progress = {}
-            else:
-                previous_document = None
-        except (OSError, yaml.YAMLError):
-            previous_document = None
-            previous_progress = {}
-
-    previous_state = previous_progress.get("status")
-    status_changed_at = (
-        previous_progress.get("status_changed_at")
-        if previous_state == exp.status
-        else now.isoformat()
-    )
-    previous_stopped_at = previous_progress.get("stopped_at")
-    stopped_at = previous_stopped_at
-    if exp.status == "stopped" and previous_state != "stopped":
-        stopped_at = now.isoformat()
-
-    task_started_times = [task.started_at for task in tasks if task.started_at]
-    task_issued_times = [task.created_at for task in tasks if task.created_at]
-    first_task_started_at = min(task_started_times) if task_started_times else None
-    first_task_issued_at = min(task_issued_times) if task_issued_times else None
-    completed_times = [task.completed_at for task in tasks if task.completed_at]
-    completed_at = (
-        max(completed_times).isoformat()
-        if exp.status == "completed" and completed_times
-        else (
-            previous_progress.get("completed_at")
-            if exp.status == "completed"
-            else None
-        )
-    )
-
     progress = {
         "schema_version": "1.0",
         "status": exp.status,
         "control_command": exp.control_command,
         "status_changed_at": status_changed_at,
         "updated_at": None,
+        "started": started,
+        "started_at": started_at,
         "stopped": exp.status == "stopped",
         "stopped_at": stopped_at,
-        "completed": exp.status == "completed",
-        "completed_at": completed_at,
+        "done": exp.status == "completed",
+        "done_at": done_at,
         "requires_attention": exp.status == "needs_attention",
         "resumable": exp.status in {"stopped", "paused"},
         "experiment": {
@@ -395,8 +453,6 @@ def write_experiment_progress(db: Session, exp: Experiment) -> Path:
             ),
             "name": exp.name,
             "created_at": _progress_iso(exp.created_at),
-            "first_task_issued_at": _progress_iso(first_task_issued_at),
-            "first_task_started_at": _progress_iso(first_task_started_at),
             "data_root": str(data_root),
         },
         "campaign": campaign_record,
@@ -434,8 +490,8 @@ def write_experiment_progress(db: Session, exp: Experiment) -> Path:
     }
     document["progress"] = progress
 
-    # Avoid rewriting the shared file every monitor cycle. The timestamp only
-    # advances when an actual field in the progress snapshot changes.
+    # Avoid rewriting the shared file every monitor cycle. updated_at changes
+    # only when the actual setup/progress content changes.
     if previous_document is not None:
         old_compare = dict(previous_document)
         old_progress_compare = dict(previous_progress)
