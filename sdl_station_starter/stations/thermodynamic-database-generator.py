@@ -21,6 +21,7 @@ from typing import Any
 # ---------------------------- Station configuration -------------------------
 
 MACHINE_ID = "SIMULATION-PC"
+STATION_ID = "THERMODYNAMIC_DATABASE_GENERATOR"
 INSTRUMENT_ID = "THERMODYNAMIC_DATABASE_GENERATOR"
 
 SHARED_FOLDER = Path(
@@ -86,7 +87,7 @@ def instruction_targets_station(path: Path) -> bool:
     except (OSError, ValueError) as exc:
         logging.warning("Skipping unreadable instruction %s: %s", path.name, exc)
         return False
-    return task.get("machine_id") == MACHINE_ID and task.get("instrument_id") == INSTRUMENT_ID
+    return task.get("station_id") == STATION_ID and task.get("machine_id") == MACHINE_ID and task.get("instrument_id") == INSTRUMENT_ID
 
 
 def configure_logging() -> None:
@@ -157,6 +158,7 @@ def shutdown() -> None:
 def publish_status(task_id: str, status: str, **extra: Any) -> None:
     payload = {
         "machine_id": MACHINE_ID,
+        "station_id": STATION_ID,
         "instrument_id": INSTRUMENT_ID,
         "task_id": task_id,
         "status": status,
@@ -164,13 +166,25 @@ def publish_status(task_id: str, status: str, **extra: Any) -> None:
         **extra,
     }
     atomic_write_json(
-        SHARED_FOLDER / "status" / MACHINE_ID / f"{task_id}.json",
+        SHARED_FOLDER / "status" / STATION_ID / f"{task_id}.json",
         payload,
     )
 
 
 def _write_heartbeat_files(machine_state: str, instrument_state: str, message: str) -> None:
     timestamp = utc_now()
+    atomic_write_json(
+        SHARED_FOLDER / "heartbeat" / "stations" / f"{STATION_ID}.json",
+        {
+            "station_id": STATION_ID,
+            "machine_id": MACHINE_ID,
+            "instrument_id": INSTRUMENT_ID,
+            "hostname": socket.gethostname(),
+            "state": machine_state,
+            "updated_at": timestamp,
+            "message": message,
+        },
+    )
     atomic_write_json(
         SHARED_FOLDER / "heartbeat" / "machines" / f"{MACHINE_ID}.json",
         {
@@ -244,9 +258,13 @@ def process_instruction(instruction_path: Path) -> None:
                 f"Missing required instruction field(s): {', '.join(missing)}"
             )
 
+        if task.get("station_id") != STATION_ID:
+            raise ValueError(
+                f"Instruction targets Station {task.get('station_id')}, not {STATION_ID}"
+            )
         if task.get("machine_id") != MACHINE_ID:
             raise ValueError(
-                f"Instruction targets {task.get('machine_id')}, not {MACHINE_ID}"
+                f"Instruction targets machine {task.get('machine_id')}, not {MACHINE_ID}"
             )
         if task.get("instrument_id") != INSTRUMENT_ID:
             raise ValueError(
@@ -292,7 +310,7 @@ def process_instruction(instruction_path: Path) -> None:
 def main() -> None:
     configure_logging()
 
-    inbox = SHARED_FOLDER / "instructions" / MACHINE_ID
+    inbox = SHARED_FOLDER / "instructions" / STATION_ID
     inbox.mkdir(parents=True, exist_ok=True)
 
     logging.info("=" * 68)
