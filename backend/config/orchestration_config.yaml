@@ -1,89 +1,84 @@
 # SDL Control Center / Orchestrator configuration
-# Edit this file instead of using environment variables.
-#
-# Relative local paths (database, data_directory) are resolved from backend/.
-# shared_root may be an absolute Windows drive path or UNC network path.
-# Example UNC: \\LAB-SERVER\SDL-SHARED
-
+# MACHINE_ID identifies a physical computer; STATION_ID identifies one
+# Station process and its single, exclusively controlled instrument.
 paths:
   data_directory: data
   database: data/sdl_control.db
   shared_root: '\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration'
   campaigns_root: '\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\SDL Plans'
-
-  # Paths below are relative to shared_root.
   experiments_directory: experiments
   instruction_directory: instructions
   status_directory: status
   heartbeat_directory: heartbeat
   output_directory: data
-
 settings:
   heartbeat_stale_seconds: 45
   heartbeat_future_tolerance_seconds: 5
   monitor_interval_seconds: 2
   demo_mode_enabled: false
-
-# Match this URL to nomad.base_url used by the NOMAD Experiment Watcher.
-# Change it if the API backend runs on a different host or the NOMAD service moves.
 nomad:
   base_url: "http://localhost:80/nomad-oasis/api/v1"
   timeout_seconds: 3
 
+# Every Station controls exactly one instrument. Its STATION_ID is also the
+# instrument identity; no separate instrument routing ID is needed.
 stations:
-  DEPOSITION-PC:
-    name: Deposition PC
-    instruments: [SPUTTERING]
-  SULFURIZATION-PC:
-    name: Sulfurization PC
-    instruments: [SULFURIZATION, THORCAM]
-  HYPERSPECTRAL-PC:
-    name: Hyperspectral PC
-    instruments: [HYPERSPECTRAL]
-  SHEET-RESISTANCE-PC:
-    name: Sheet Resistance PC
-    instruments: [SHEET_RESISTANCE]
-  SEM-EDS-PC:
-    name: SEM-EDS PC
-    instruments: [SEM_EDS]
-  DEMO-PC:
-    name: Demo Machine
-    instruments: [DEMO-INSTRUMENT, DEMO-INSTRUMENT-A, DEMO-INSTRUMENT-B]
+  DEPOSITION:
+    name: Deposition Station
+    machine_id: DEPOSITION-PC
+    legacy_instrument_id: SPUTTERING
+  SULFURIZATION:
+    name: Sulfurization Station
+    machine_id: SULFURIZATION-PC
+    legacy_instrument_id: SULFURIZATION
+  THORCAM:
+    name: ThorCam Station
+    machine_id: SULFURIZATION-PC
+    legacy_instrument_id: THORCAM
+  HYPERSPECTRAL:
+    name: Hyperspectral Station
+    machine_id: HYPERSPECTRAL-PC
+    legacy_instrument_id: HYPERSPECTRAL
+  SHEET_RESISTANCE:
+    name: Sheet Resistance Station
+    machine_id: SHEET-RESISTANCE-PC
+    legacy_instrument_id: SHEET_RESISTANCE
+  SEM_EDS:
+    name: SEM-EDS Station
+    machine_id: SEM-EDS-PC
+    legacy_instrument_id: SEM_EDS
+  DEMO_SIMULATOR:
+    name: Demo Simulator Station
+    machine_id: DEMO-PC
+    legacy_instrument_id: DEMO-INSTRUMENT
+  DEMO_SIMULATOR_A:
+    name: Demo Simulator A Station
+    machine_id: DEMO-PC
+    legacy_instrument_id: DEMO-INSTRUMENT-A
+  DEMO_SIMULATOR_B:
+    name: Demo Simulator B Station
+    machine_id: DEMO-PC
+    legacy_instrument_id: DEMO-INSTRUMENT-B
+  PI_DEMO:
+    name: PI Demo Station
+    machine_id: DEMO-PC
+    legacy_instrument_id: PI-DEMO
+  THERMODYNAMIC_DATABASE_GENERATOR:
+    name: Thermodynamic Database Generator Station
+    machine_id: SIMULATION-PC
+    legacy_instrument_id: THERMODYNAMIC_DATABASE_GENERATOR
 
-  SIMULATION-PC:
-    name: Simulation Machine
-    instruments: [THERMODYNAMIC_DATABASE_GENERATOR]
-
-
-# Map experiment YAML technique names to station IDs.
-# Add or change entries as instruments/stations are added.
 routes:
-  sputtering: DEPOSITION-PC
-  sulfurization: SULFURIZATION-PC
-  hyperspectral: HYPERSPECTRAL-PC
-  sheet_resistance: SHEET-RESISTANCE-PC
-  sem_eds: SEM-EDS-PC
-  thorcam: SULFURIZATION-PC
-  demo_measurement: DEMO-PC
-  demo_analysis: DEMO-PC
-  thermodynamic_database_generation: SIMULATION-PC
-
-# Map workflow techniques/operations to exact instrument IDs registered above.
-# Explicit characterization.instrument_id values take precedence, but must belong
-# to the selected station. Unmapped techniques still use safe exact ID matching.
-technique_instruments:
-  sputtering: SPUTTERING
+  sputtering: DEPOSITION
   sulfurization: SULFURIZATION
   hyperspectral: HYPERSPECTRAL
   sheet_resistance: SHEET_RESISTANCE
   sem_eds: SEM_EDS
   thorcam: THORCAM
-  thorlabs_camera: THORCAM
-  demo_measurement: DEMO-INSTRUMENT
-  demo_analysis: DEMO-INSTRUMENT
+  demo_measurement: DEMO_SIMULATOR
+  demo_analysis: DEMO_SIMULATOR
   thermodynamic_database_generation: THERMODYNAMIC_DATABASE_GENERATOR
 
-# Map experiment techniques to exact operation names registered by station agents.
 operations:
   sputtering: sputtering
   sulfurization: sulfurization

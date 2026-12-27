@@ -210,20 +210,20 @@ characterization:
 
 
 
-def test_task_records_instrument_identity():
+def test_task_records_station_identity():
     from app.models import Task
 
     task = Task(
         task_id="task-test-instrument",
         step_id="HYPERSPECTRAL",
         name="Hyperspectral measurement",
-        instrument_id="HYPERSPECTRAL",
+        station_id="HYPERSPECTRAL",
     )
 
-    assert task.instrument_id == "HYPERSPECTRAL"
+    assert task.station_id == "HYPERSPECTRAL"
 
 
-def test_task_schema_compatibility_adds_instrument_identity():
+def test_legacy_task_instrument_column_remains_for_database_compatibility():
     from app.database.schema_compat import COLUMNS
 
     assert COLUMNS["tasks"]["instrument_id"] == "VARCHAR(100)"
@@ -250,7 +250,7 @@ def _add_reservation_test_machine(db, machine_id="TEST-PC"):
     return machine
 
 
-def _add_reservation_test_task(db, machine_id, instrument_id, status, task_id):
+def _add_reservation_test_task(db, machine_id, station_id, status, task_id):
     from app.models import Task
 
     task = Task(
@@ -258,7 +258,8 @@ def _add_reservation_test_task(db, machine_id, instrument_id, status, task_id):
         name=task_id,
         status=status,
         machine_id=machine_id,
-        instrument_id=instrument_id,
+        station_id=station_id,
+        instrument_id=station_id,
     )
     db.add(task)
     db.commit()
@@ -266,50 +267,50 @@ def _add_reservation_test_task(db, machine_id, instrument_id, status, task_id):
 
 
 def test_active_task_reserves_same_instrument_across_experiments():
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
 
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db)
         _add_reservation_test_task(db, machine.id, "RAMAN", "running", "task-exp-1-raman")
 
-        assert not _instrument_is_available(db, "RAMAN", machine.id)
+        assert not _station_is_available(db, "RAMAN", machine.id)
     finally:
         db.close()
         engine.dispose()
 
 
 def test_different_instrument_on_same_machine_remains_available():
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
 
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db, "SULFURIZATION-PC")
         _add_reservation_test_task(db, machine.id, "SULFURIZATION", "running", "task-sulfurization")
 
-        assert _instrument_is_available(db, "THORCAM", machine.id)
+        assert _station_is_available(db, "THORCAM", machine.id)
     finally:
         db.close()
         engine.dispose()
 
 
 def test_legacy_active_task_without_instrument_id_reserves_its_machine():
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
 
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db, "SULFURIZATION-PC")
         _add_reservation_test_task(db, machine.id, None, "running", "legacy-task")
 
-        assert not _instrument_is_available(db, "THORCAM", machine.id)
-        assert not _instrument_is_available(db, None, machine.id)
+        assert not _station_is_available(db, "THORCAM", machine.id)
+        assert not _station_is_available(db, None, machine.id)
     finally:
         db.close()
         engine.dispose()
 
 
 def test_active_task_on_another_machine_still_reserves_the_same_instrument():
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
 
     engine, db = _reservation_test_session()
     try:
@@ -317,14 +318,14 @@ def test_active_task_on_another_machine_still_reserves_the_same_instrument():
         second_machine = _add_reservation_test_machine(db, "OTHER-PC")
         _add_reservation_test_task(db, first_machine.id, "RAMAN", "running", "task-raman")
 
-        assert not _instrument_is_available(db, "raman", second_machine.id)
+        assert not _station_is_available(db, "raman", second_machine.id)
     finally:
         db.close()
         engine.dispose()
 
 
 def test_terminal_task_states_release_instrument_reservation():
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
     from app.models import Task
 
     engine, db = _reservation_test_session()
@@ -333,14 +334,14 @@ def test_terminal_task_states_release_instrument_reservation():
         for status in ("completed", "failed", "cancelled"):
             db.query(Task).delete()
             _add_reservation_test_task(db, machine.id, "RAMAN", status, f"task-{status}")
-            assert _instrument_is_available(db, "RAMAN", machine.id)
+            assert _station_is_available(db, "RAMAN", machine.id)
     finally:
         db.close()
         engine.dispose()
 
 
 def test_pending_and_blocked_tasks_also_reserve_instrument():
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
     from app.models import Task
 
     engine, db = _reservation_test_session()
@@ -349,21 +350,21 @@ def test_pending_and_blocked_tasks_also_reserve_instrument():
         for status in ("waiting_for_station", "dispatch_pending", "dispatching", "pending", "waiting_for_operator", "running", "blocked"):
             db.query(Task).delete()
             _add_reservation_test_task(db, machine.id, "RAMAN", status, f"task-{status}")
-            assert not _instrument_is_available(db, "RAMAN", machine.id)
+            assert not _station_is_available(db, "RAMAN", machine.id)
     finally:
         db.close()
         engine.dispose()
 
 
 def test_unresolved_instrument_reserves_machine_while_task_is_active():
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
 
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db)
         _add_reservation_test_task(db, machine.id, "RAMAN", "running", "task-known-instrument")
 
-        assert not _instrument_is_available(db, None, machine.id)
+        assert not _station_is_available(db, None, machine.id)
     finally:
         db.close()
         engine.dispose()
@@ -372,14 +373,14 @@ def test_unresolved_instrument_reserves_machine_while_task_is_active():
 
 def test_unidentified_legacy_task_without_machine_id_fails_closed():
     from app.models import Task
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
 
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db)
         _add_reservation_test_task(db, None, None, "running", "legacy-unmapped-task")
 
-        assert not _instrument_is_available(db, "RAMAN", machine.id)
+        assert not _station_is_available(db, "RAMAN", machine.id)
     finally:
         db.close()
         engine.dispose()
@@ -392,7 +393,7 @@ def test_create_next_task_waits_when_instrument_is_reserved(monkeypatch):
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db, "DEPOSITION-PC")
-        _add_reservation_test_task(db, machine.id, "SPUTTERING", "running", "task-exp-1-deposition")
+        _add_reservation_test_task(db, machine.id, "DEPOSITION", "running", "task-exp-1-deposition")
 
         source_yaml = """\
 experiment_id: EXP_0002
@@ -435,6 +436,8 @@ characterization: []
 
 
 def test_create_next_task_waits_for_station_heartbeat_then_issues(monkeypatch, tmp_path):
+    import json
+    from datetime import datetime, timezone
     from app import services_orchestration as orchestration
     from app.models import Experiment, Instrument, Task
 
@@ -443,7 +446,7 @@ def test_create_next_task_waits_for_station_heartbeat_then_issues(monkeypatch, t
         machine = _add_reservation_test_machine(db, "DEPOSITION-PC")
         machine.is_online = False
         instrument = Instrument(
-            instrument_id="SPUTTERING",
+            instrument_id="DEPOSITION",
             name="Sputtering",
             status="offline",
             is_alive=False,
@@ -453,9 +456,9 @@ def test_create_next_task_waits_for_station_heartbeat_then_issues(monkeypatch, t
         db.flush()
 
         config = {
-            "routes": {"sputtering": "DEPOSITION-PC"},
+            "routes": {"sputtering": "DEPOSITION"},
             "operations": {"sputtering": "sputtering"},
-            "stations": {"DEPOSITION-PC": {"instruments": ["SPUTTERING"]}},
+            "stations": {"DEPOSITION": {"machine_id": "DEPOSITION-PC"}},
             "settings": {"demo_mode_enabled": False},
         }
         monkeypatch.setattr(orchestration, "load_config", lambda: config)
@@ -506,6 +509,15 @@ characterization: []
         machine.is_online = True
         instrument.is_alive = True
         instrument.status = "online"
+        station_heartbeat = tmp_path / "heartbeat" / "stations" / "DEPOSITION.json"
+        station_heartbeat.parent.mkdir(parents=True, exist_ok=True)
+        station_heartbeat.write_text(json.dumps({
+            "station_id": "DEPOSITION",
+            "machine_id": "DEPOSITION-PC",
+            "state": "online",
+            "instrument_state": "ready",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }), encoding="utf-8")
         orchestration._create_next_task(db, experiment)
 
         assert task.status == "dispatch_pending"
@@ -583,16 +595,16 @@ def test_campaign_scheduler_pipelines_experiments_across_instruments(monkeypatch
 
     config = {
         "routes": {
-            "sputtering": "DEPOSITION-PC",
-            "raman": "RAMAN-PC",
+            "sputtering": "DEPOSITION",
+            "raman": "RAMAN",
         },
         "operations": {
             "sputtering": "sputtering",
             "raman": "raman",
         },
         "stations": {
-            "DEPOSITION-PC": {"instruments": ["SPUTTERING"]},
-            "RAMAN-PC": {"instruments": ["RAMAN"]},
+            "DEPOSITION": {"machine_id": "DEPOSITION-PC"},
+            "RAMAN": {"machine_id": "RAMAN-PC"},
         },
         "settings": {"demo_mode_enabled": False},
     }
@@ -600,6 +612,11 @@ def test_campaign_scheduler_pipelines_experiments_across_instruments(monkeypatch
     monkeypatch.setattr(orchestration, "_refresh_demo_heartbeats", lambda: None)
     monkeypatch.setattr(orchestration, "_apply_heartbeat", lambda session: None)
     monkeypatch.setattr(orchestration, "_sync_task_status", lambda session, task: False)
+    monkeypatch.setattr(
+        orchestration,
+        "_station_is_ready",
+        lambda db, station_id, machine_id: True,
+    )
     monkeypatch.setattr(orchestration, "SessionLocal", lambda: db)
     published = []
     monkeypatch.setattr(
@@ -644,9 +661,9 @@ characterization:
             for index in (1, 2)
         ]
         db.add_all(experiments)
-        # This scheduling test exercises instrument contention with live stations.
+        # This scheduling test exercises Station contention with live Stations.
         for machine_id, instrument_id in (
-            ("DEPOSITION-PC", "SPUTTERING"),
+            ("DEPOSITION-PC", "DEPOSITION"),
             ("RAMAN-PC", "RAMAN"),
         ):
             machine = Machine(
@@ -672,7 +689,7 @@ characterization:
         orchestration.orchestration_tick()
         tasks = db.query(Task).order_by(Task.id).all()
         assert len(tasks) == 1
-        assert tasks[0].instrument_id == "SPUTTERING"
+        assert tasks[0].station_id == "DEPOSITION"
         assert tasks[0].experiment_id == experiments[0].id
         assert experiments[0].current_step_index == 1
         assert experiments[1].current_step_index == 0
@@ -685,7 +702,7 @@ characterization:
 
         tasks = db.query(Task).order_by(Task.id).all()
         issued = {
-            (task.experiment_id, task.instrument_id, task.step_id)
+            (task.experiment_id, task.station_id, task.step_id)
             for task in tasks
         }
         refreshed_experiments = (
@@ -696,7 +713,7 @@ characterization:
         )
         assert len(tasks) == 3
         assert (refreshed_experiments[0].id, "RAMAN", "RAMAN") in issued
-        assert (refreshed_experiments[1].id, "SPUTTERING", "DEPOSITION") in issued
+        assert (refreshed_experiments[1].id, "DEPOSITION", "DEPOSITION") in issued
         assert refreshed_experiments[0].current_step_index == 2
         assert refreshed_experiments[1].current_step_index == 1
         assert len(published) == 3
@@ -781,9 +798,9 @@ def _write_campaign_import_fixture(
 
 def _campaign_import_test_config():
     return {
-        "routes": {"sputtering": "DEPOSITION-PC"},
+        "routes": {"sputtering": "DEPOSITION"},
         "operations": {"sputtering": "sputtering"},
-        "stations": {"DEPOSITION-PC": {"instruments": ["SPUTTERING"]}},
+        "stations": {"DEPOSITION": {"machine_id": "DEPOSITION-PC"}},
         "settings": {"demo_mode_enabled": False},
     }
 
@@ -887,7 +904,7 @@ def test_import_descriptive_campaign_and_experiment_paths_without_changing_runti
         orchestration, "load_config", lambda: _campaign_import_test_config()
     )
     # This test covers imported IDs and output naming, not heartbeat gating.
-    monkeypatch.setattr(orchestration, "_station_is_ready", lambda db, machine_id, instrument_id: True)
+    monkeypatch.setattr(orchestration, "_station_is_ready", lambda db, station_id, machine_id: True)
 
     published = []
     monkeypatch.setattr(
@@ -1074,6 +1091,7 @@ def test_campaign_stop_and_reopen_preserve_completed_work_and_active_task_progre
             name="Active characterization",
             status="running",
             machine_id=machine.id,
+            station_id="RAMAN",
             instrument_id="RAMAN",
             experiment_id=exp2.id,
             destination="data/EXP_RECOVERY_002/EXP_RECOVERY_002_raman",
@@ -1148,9 +1166,9 @@ def _output_conflict_experiment(db, monkeypatch, tmp_path, experiment_id="EXP_OU
         orchestration,
         "load_config",
         lambda: {
-            "routes": {"sputtering": "DEPOSITION-PC"},
+            "routes": {"sputtering": "DEPOSITION"},
             "operations": {"sputtering": "sputtering"},
-            "stations": {"DEPOSITION-PC": {"instruments": ["SPUTTERING"]}},
+            "stations": {"DEPOSITION": {"machine_id": "DEPOSITION-PC"}},
             "settings": {"demo_mode_enabled": False},
         },
     )
@@ -1204,7 +1222,7 @@ def test_existing_output_blocks_instruction_until_operator_replaces_it(monkeypat
         assert experiment.status == "needs_attention"
         assert experiment.current_step_index == 1
         assert published == []
-        assert not orchestration._instrument_is_available(db, "SPUTTERING", task.machine_id)
+        assert not orchestration._station_is_available(db, "DEPOSITION", task.machine_id)
 
         orchestration.resolve_output_conflict(db, experiment, "replace")
 
@@ -1253,7 +1271,7 @@ def test_existing_output_stop_leaves_files_and_does_not_issue_instruction(monkey
         assert experiment.retry_step_index == 0
         assert previous_file.read_text(encoding="utf-8") == "keep this previous result"
         assert published == []
-        assert orchestration._instrument_is_available(db, "SPUTTERING", task.machine_id)
+        assert orchestration._station_is_available(db, "DEPOSITION", task.machine_id)
     finally:
         db.close()
         engine.dispose()
@@ -1289,7 +1307,7 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
         orchestration, "load_config", lambda: _campaign_import_test_config()
     )
     # This test covers rerun data-root policy, not heartbeat gating.
-    monkeypatch.setattr(orchestration, "_station_is_ready", lambda db, machine_id, instrument_id: True)
+    monkeypatch.setattr(orchestration, "_station_is_ready", lambda db, station_id, machine_id: True)
 
     published = []
     monkeypatch.setattr(
@@ -1586,15 +1604,15 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
         campaign_id = created["campaign_id"]
         campaign_api.start_campaign(campaign_id, db)
 
-        # Two different virtual instruments allow the first two experiments
+        # Two distinct demo Stations allow the first two experiments
         # to receive tasks in the same scheduler tick; experiment 3 contends
-        # for instrument A and must wait.
+        # for Station A and must wait.
         orchestration.orchestration_tick()
         tasks = db.query(Task).order_by(Task.id).all()
         assert len(tasks) == 2
-        assert {task.instrument_id for task in tasks} == {
-            "DEMO-INSTRUMENT-A",
-            "DEMO-INSTRUMENT-B",
+        assert {task.station_id for task in tasks} == {
+            "DEMO_SIMULATOR_A",
+            "DEMO_SIMULATOR_B",
         }
         assert all(task.status == "pending" for task in tasks)
 
@@ -1609,13 +1627,13 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
         )
         assert len(running_tasks) == 2
 
-        # Completing experiment 1 frees instrument A. The waiting third
+        # Completing experiment 1 frees Station A. The waiting third
         # experiment receives A while experiment 2 continues to hold B.
         first_task = next(
-            task for task in running_tasks if task.instrument_id == "DEMO-INSTRUMENT-A"
+            task for task in running_tasks if task.station_id == "DEMO_SIMULATOR_A"
         )
         second_task = next(
-            task for task in running_tasks if task.instrument_id == "DEMO-INSTRUMENT-B"
+            task for task in running_tasks if task.station_id == "DEMO_SIMULATOR_B"
         )
         first_experiment_id = first_task.experiment_id
         demo_api.complete_demo_task(first_task.task_id, db)
@@ -1634,20 +1652,20 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
         tasks = db.query(Task).order_by(Task.id).all()
         third_experiment = experiments[2]
         demo_machine = db.query(Machine).filter_by(machine_id="DEMO-PC").one()
-        instrument_available = orchestration._instrument_is_available(
-            db, "DEMO-INSTRUMENT-A", demo_machine.id
+        station_available = orchestration._station_is_available(
+            db, "DEMO_SIMULATOR_A", demo_machine.id
         )
 
         assert campaign.status == "running", (
             f"Campaign stopped scheduling: {campaign.status}; "
             f"experiments={[ (exp.experiment_id, exp.status, exp.current_step_index) for exp in experiments ]}; "
-            f"tasks={[ (task.instrument_id, task.status) for task in tasks ]}"
+            f"tasks={[ (task.station_id, task.status) for task in tasks ]}"
         )
         assert third_experiment.status == "running", (
             f"Waiting experiment status is {third_experiment.status}"
         )
-        assert not instrument_available, (
-            "The waiting experiment should reserve instrument A immediately after hand-off."
+        assert not station_available, (
+            "The waiting experiment should reserve Station A immediately after hand-off."
         )
         assert len(tasks) == 3
         third_task = tasks[-1]
@@ -1655,7 +1673,7 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
         assert experiments[0].status == "completed"
         assert second_task.status == "running"
         assert third_task.experiment_id == experiments[2].id
-        assert third_task.instrument_id == "DEMO-INSTRUMENT-A"
+        assert third_task.station_id == "DEMO_SIMULATOR_A"
         assert third_task.status == "pending"
 
         # The new task can start while experiment 2 remains active on B.
@@ -1741,7 +1759,7 @@ def test_unconfigured_deposition_method_is_rejected(monkeypatch):
         orchestration,
         "load_config",
         lambda: {
-            "routes": {"sputtering": "DEPOSITION-PC"},
+            "routes": {"sputtering": "DEPOSITION"},
             "operations": {"sputtering": "sputtering"},
         },
     )
@@ -1815,14 +1833,15 @@ def test_dispatch_reconciles_existing_instruction_without_overwriting(monkeypatc
             name="Sputtering",
             status="dispatch_pending",
             machine_id=machine.id,
-            instrument_id="SPUTTERING",
+            station_id="DEPOSITION",
+            instrument_id="DEPOSITION",
             experiment_id=experiment.id,
         )
         db.add(task)
         db.commit()
 
         instruction_path = (
-            tmp_path / "instructions" / "DEPOSITION-PC" /
+            tmp_path / "instructions" / "DEPOSITION" /
             "task-stable-dispatch-id.json"
         )
         instruction_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1864,7 +1883,8 @@ def test_unissued_task_is_cancelled_but_published_task_is_preserved(monkeypatch,
             name="Queued task",
             status="waiting_for_station",
             machine_id=machine.id,
-            instrument_id="SPUTTERING",
+            station_id="DEPOSITION",
+            instrument_id="DEPOSITION",
             experiment_id=experiment.id,
         )
         db.add(queued)
@@ -1879,13 +1899,14 @@ def test_unissued_task_is_cancelled_but_published_task_is_preserved(monkeypatch,
             name="Published task",
             status="dispatch_pending",
             machine_id=machine.id,
-            instrument_id="SPUTTERING",
+            station_id="DEPOSITION",
+            instrument_id="DEPOSITION",
             experiment_id=experiment.id,
         )
         db.add(dispatching)
         db.flush()
         instruction_path = (
-            tmp_path / "instructions" / "DEPOSITION-PC" /
+            tmp_path / "instructions" / "DEPOSITION" /
             "task-already-published.json"
         )
         instruction_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1900,7 +1921,8 @@ def test_unissued_task_is_cancelled_but_published_task_is_preserved(monkeypatch,
             name="Dispatch already claimed",
             status="dispatching",
             machine_id=machine.id,
-            instrument_id="SPUTTERING",
+            station_id="DEPOSITION",
+            instrument_id="DEPOSITION",
             experiment_id=experiment.id,
         )
         db.add(dispatch_claimed)

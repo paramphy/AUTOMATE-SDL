@@ -21,7 +21,7 @@ from typing import Any
 # ---------------------------- Station configuration -------------------------
 
 MACHINE_ID = "SIMULATION-PC"
-INSTRUMENT_ID = "THERMODYNAMIC_DATABASE_GENERATOR"
+STATION_ID = "THERMODYNAMIC_DATABASE_GENERATOR"
 
 SHARED_FOLDER = Path(
     r"\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration"
@@ -86,7 +86,7 @@ def instruction_targets_station(path: Path) -> bool:
     except (OSError, ValueError) as exc:
         logging.warning("Skipping unreadable instruction %s: %s", path.name, exc)
         return False
-    return task.get("machine_id") == MACHINE_ID and task.get("instrument_id") == INSTRUMENT_ID
+    return task.get("station_id") == STATION_ID and task.get("machine_id") == MACHINE_ID
 
 
 def configure_logging() -> None:
@@ -157,14 +157,14 @@ def shutdown() -> None:
 def publish_status(task_id: str, status: str, **extra: Any) -> None:
     payload = {
         "machine_id": MACHINE_ID,
-        "instrument_id": INSTRUMENT_ID,
+        "station_id": STATION_ID,
         "task_id": task_id,
         "status": status,
         "updated_at": utc_now(),
         **extra,
     }
     atomic_write_json(
-        SHARED_FOLDER / "status" / MACHINE_ID / f"{task_id}.json",
+        SHARED_FOLDER / "status" / STATION_ID / f"{task_id}.json",
         payload,
     )
 
@@ -172,24 +172,23 @@ def publish_status(task_id: str, status: str, **extra: Any) -> None:
 def _write_heartbeat_files(machine_state: str, instrument_state: str, message: str) -> None:
     timestamp = utc_now()
     atomic_write_json(
+        SHARED_FOLDER / "heartbeat" / "stations" / f"{STATION_ID}.json",
+        {
+            "station_id": STATION_ID,
+            "machine_id": MACHINE_ID,
+            "hostname": socket.gethostname(),
+            "state": machine_state,
+            "updated_at": timestamp,
+            "message": message,
+            "instrument_state": instrument_state,
+        },
+    )
+    atomic_write_json(
         SHARED_FOLDER / "heartbeat" / "machines" / f"{MACHINE_ID}.json",
         {
             "machine_id": MACHINE_ID,
             "hostname": socket.gethostname(),
             "state": machine_state,
-            "software_version": SOFTWARE_VERSION,
-            "git_commit": GIT_COMMIT,
-            "updated_at": timestamp,
-            "message": message,
-        },
-    )
-    atomic_write_json(
-        SHARED_FOLDER / "heartbeat" / "instruments" / f"{INSTRUMENT_ID}.json",
-        {
-            "machine_id": MACHINE_ID,
-            "instrument_id": INSTRUMENT_ID,
-            "instrument_type": "simulation",
-            "state": instrument_state,
             "software_version": SOFTWARE_VERSION,
             "git_commit": GIT_COMMIT,
             "updated_at": timestamp,
@@ -244,15 +243,14 @@ def process_instruction(instruction_path: Path) -> None:
                 f"Missing required instruction field(s): {', '.join(missing)}"
             )
 
+        if task.get("station_id") != STATION_ID:
+            raise ValueError(
+                f"Instruction targets Station {task.get('station_id')}, not {STATION_ID}"
+            )
         if task.get("machine_id") != MACHINE_ID:
             raise ValueError(
-                f"Instruction targets {task.get('machine_id')}, not {MACHINE_ID}"
+                f"Instruction targets machine {task.get('machine_id')}, not {MACHINE_ID}"
             )
-        if task.get("instrument_id") != INSTRUMENT_ID:
-            raise ValueError(
-                f"Instruction targets {task.get('instrument_id')}, not {INSTRUMENT_ID}"
-            )
-
         available, message = check_instrument()
         if not available:
             publish_status(task_id, "blocked", message=message)
@@ -292,13 +290,13 @@ def process_instruction(instruction_path: Path) -> None:
 def main() -> None:
     configure_logging()
 
-    inbox = SHARED_FOLDER / "instructions" / MACHINE_ID
+    inbox = SHARED_FOLDER / "instructions" / STATION_ID
     inbox.mkdir(parents=True, exist_ok=True)
 
     logging.info("=" * 68)
     logging.info("Thermodynamic Database Generator Station starting")
     logging.info("Machine: %s", MACHINE_ID)
-    logging.info("Instrument: %s", INSTRUMENT_ID)
+    logging.info("Station: %s", STATION_ID)
     logging.info("Shared folder: %s", SHARED_FOLDER)
     logging.info("Instruction inbox: %s", inbox)
     logging.info("=" * 68)
@@ -308,7 +306,7 @@ def main() -> None:
     heartbeat_thread = threading.Thread(
         target=_heartbeat_worker,
         args=(heartbeat_stop,),
-        name=f"{INSTRUMENT_ID}-heartbeat",
+        name=f"{STATION_ID}-heartbeat",
         daemon=True,
     )
     heartbeat_thread.start()

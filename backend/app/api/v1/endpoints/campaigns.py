@@ -19,7 +19,7 @@ from app.services_orchestration import (
     is_output_conflict_task,
     output_conflict_message,
     parse_experiment_yaml,
-    validate_step_instruments,
+    validate_step_stations,
     safe_data_folder_name,
     resolve_output_conflict,
     cancel_unissued_task,
@@ -80,7 +80,7 @@ def _experiment_payload(exp: Experiment, db: Session):
             "operation": t.operation or t.task_type, "status": t.status,
             "machine_id": t.machine.machine_id if t.machine else None,
             "machine_name": t.machine.name if t.machine else None,
-            "instrument_id": t.instrument_id,
+            "station_id": t.station_id,
             "destination": t.destination,
             "error": output_conflict_message(t) or t.error,
             "output_conflict": is_output_conflict_task(t),
@@ -477,7 +477,7 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
                 )
             experiment_name = manifest_name or yaml_name or source_id
             _, steps = parse_experiment_yaml(source_yaml)
-            validate_step_instruments(steps)
+            validate_step_stations(steps)
             prepared.append((source_id, experiment_name, source_yaml, order, source_path))
     except Exception as exc:
         raise HTTPException(422, f"Campaign validation failed: {exc}")

@@ -172,7 +172,7 @@ All normal application configuration is maintained in `backend/config/orchestrat
 | `settings` | Heartbeat timeout, orchestration monitor interval, and demo-mode setting. |
 | `stations` | Registered machine IDs and the instruments associated with each station. |
 | `routes` | Maps experiment technique names to station IDs. |
-| `technique_instruments` | Maps workflow techniques/operations to exact instrument IDs on those stations. |
+| `stations` | Maps each Station ID to its physical machine. Each Station exclusively owns one instrument. |
 | `operations` | Maps techniques to the exact operation names implemented by the station agents. |
 
 Set `nomad.base_url` to the same NOMAD API base URL used by the Experiment Watcher. The dashboard checks it with a read-only `GET /info` request and sends no token.
@@ -194,7 +194,7 @@ The default configuration includes the following technique-to-station routes:
 | Demo measurement/analysis | `DEMO-PC` |
 | Thermodynamic database generation | `SIMULATION-PC` |
 
-The configured `operations` values must match the operation names registered by the corresponding station agents. The orchestrator resolves each step to an instrument using `technique_instruments` (or safe exact-ID matching), and an explicit characterization `instrument_id` must belong to the selected station. Campaign and standalone imports validate every enabled step before accepting the workflow, so a bad mapping is rejected before any earlier physical step can run.
+The configured `operations` values must match the operation names registered by the corresponding Station. Each workflow step resolves directly to a Station ID; that Station exclusively controls one instrument. Campaign and standalone imports validate every enabled step before accepting the workflow, so an invalid Station route is rejected before any earlier physical step can run.
 
 The demo station registers `DEMO-INSTRUMENT`, `DEMO-INSTRUMENT-A`, and `DEMO-INSTRUMENT-B`. The thermodynamic station is mapped to `THERMODYNAMIC_DATABASE_GENERATOR`; this mapping makes task routing possible, but the current station `execute()` implementation remains a deliberate `NotImplementedError` placeholder until the scientific database-generation function is connected.
 
@@ -308,14 +308,14 @@ Orchestration/
 ├── experiments/
 │   └── <EXPERIMENT_ID>.yaml
 ├── instructions/
-│   └── <MACHINE_ID>/
+│   └── <STATION_ID>/
 ├── status/
-│   └── <MACHINE_ID>/
+│   └── <STATION_ID>/
 ├── heartbeat/
 │   ├── machines/
 │   │   └── <MACHINE_ID>.json
-│   └── instruments/
-│       └── <INSTRUMENT_ID>.json
+│   └── stations/
+│       └── <STATION_ID>.json
 └── data/
     ├── standalone/
     │   └── <STANDALONE_EXPERIMENT_NAME>/
@@ -338,9 +338,9 @@ Orchestration/
             └── <TECHNIQUE>/
 ```
 
-The orchestrator publishes task instruction JSON files under instructions/<MACHINE_ID>/. Each station agent checks both machine_id and instrument_id in an instruction before claiming it, so multiple agents on one PC cannot consume each other's tasks. Agents publish task status JSON files under status/<MACHINE_ID>/.
+The orchestrator publishes task instruction JSON files under instructions/<STATION_ID>/. Each Station validates station_id and machine_id before claiming a task. Stations publish task status JSON files under status/<STATION_ID>/. Each Station heartbeat at heartbeat/stations/<STATION_ID>.json reports both Station liveness and its instrument readiness; only one process per physical PC owns heartbeat/machines/<MACHINE_ID>.json.
 
-When a target station or instrument has no fresh heartbeat, the task remains visible as waiting_for_station. Once both machine and instrument heartbeats are fresh, the orchestrator commits a dispatch intent before publishing the instruction. A recovery pass reconciles the stable task ID against instruction, claimed, and status files so a scheduler restart does not create a second physical attempt. A fresh heartbeat from any configured instrument also confirms that the shared host is alive; one instrument process is not the sole owner of machine liveness. Station agents refresh heartbeat files from a background thread while operator dialogs or instrument operations block the main loop.
+When a target Station or its physical machine has no fresh heartbeat, the task remains visible as waiting_for_station. The Station heartbeat also reports its sole instrument's readiness, so the orchestrator can distinguish a live Station with an unavailable instrument from a ready Station. The orchestrator commits a dispatch intent before publishing the instruction. A recovery pass reconciles the stable task ID against instruction, claimed, and status files so a scheduler restart does not create a second physical attempt. Station agents refresh heartbeat files from a background thread while operator dialogs or instrument operations block the main loop.
 
 Station agents do not connect to the Control Center database or API. The shared-folder protocol is their communication channel.
 
@@ -356,7 +356,7 @@ The orchestrator refreshes this snapshot after each monitoring cycle and only re
 
 ### Heartbeat files
 
-Machine and instrument heartbeats are independent. Example machine heartbeat:
+Machine and Station heartbeats are independent. The Station heartbeat includes instrument readiness. Example machine heartbeat:
 
 ```json
 {
@@ -365,12 +365,16 @@ Machine and instrument heartbeats are independent. Example machine heartbeat:
 }
 ```
 
-Example instrument heartbeat:
+Example Station heartbeat (instrument readiness is reported here):
 
 ```json
 {
+  "station_id": "THORCAM",
+  "machine_id": "SULFURIZATION-PC",
   "timestamp": "2026-12-19T10:00:00Z",
-  "alive": true
+  "state": "online",
+  "instrument_state": "ready",
+  "current_task_id": null
 }
 ```
 
@@ -535,7 +539,7 @@ Demo endpoints are under `/api/v1/demo` and are available only when demo mode is
 - Confirm the Control Center backend and frontend start without errors.
 - Confirm `shared_root` is reachable from the Control Center computer.
 - Confirm every station agent uses the same shared root.
-- Confirm the station and instrument heartbeat files are being updated.
+- Confirm the machine heartbeat and the Station heartbeat (including `instrument_state`) are being updated.
 - Confirm the required campaign folder appears in the Campaigns import dropdown.
 - Import the campaign and inspect its planned experiments before starting.
 - Use the **Create a new data folder** output policy for the first run unless there is a deliberate reason to reuse an existing data root.
@@ -550,7 +554,7 @@ Demo endpoints are under `/api/v1/demo` and are available only when demo mode is
 
 - Confirm the station agent is running.
 - Confirm the station can access the shared root.
-- Check that the expected heartbeat JSON file exists under `heartbeat/machines/` or `heartbeat/instruments/`.
+- Check that the expected heartbeat JSON file exists under `heartbeat/machines/` and `heartbeat/stations/`.
 - Check that the heartbeat timestamp is recent and `alive` is `true`.
 - Confirm the machine/instrument IDs match the `stations` section in the YAML configuration.
 

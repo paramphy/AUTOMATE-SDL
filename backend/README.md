@@ -11,7 +11,7 @@ Edit `config/orchestration_config.yaml`.
 - `paths.shared_root` points to the station instruction, status, heartbeat, and data share.
 - `paths.campaigns_root` points to the parent directory where Campaign Manager creates campaign folders.
 - `paths.database` is the local SQLite database. Keep this database when updating the application.
-- `stations`, `routes`, and `operations` map station IDs and experiment techniques to locally deployed agents and operation names.
+- `stations`, `routes`, and `operations` map Station IDs to physical machines and experiment techniques to operation names. Each Station controls one instrument.
 
 The configured Campaign Manager folder is:
 
@@ -29,6 +29,16 @@ A new installation has no default credentials. On first start, the Control Cente
 Existing installations retain their existing user record during upgrade. Sign in with the existing credentials and change the password immediately from the workspace header. Login attempts are rate-limited to five failed attempts per client address within 15 minutes. Passwords are stored as salted PBKDF2 hashes; sessions use HTTP-only cookies. Successful login and authenticated state-changing API requests are written to the audit_logs table.
 
 This release keeps one local operator account, so the audit trail cannot distinguish individual operators. It is not an internet-facing security system. Keep the backend port accessible only on the trusted laboratory network. The signing key is generated at backend/data/auth_secret.key; preserve it with the local backend data.
+
+## Database migration
+
+The Station identity protocol adds `tasks.station_id`. The existing instrument table is retained for compatibility with Control Center views, but its record key mirrors the Station ID; there is no independent instrument identity. Before starting the updated backend against an existing SQLite database, run the Alembic migration from the `backend` directory:
+
+```powershell
+python -m alembic upgrade head
+```
+
+This updates the existing database in place; do not delete or recreate the SQLite database. Back it up before upgrading. The migration deliberately refuses to run while any task is non-terminal: finish active tasks and manually reconcile any stranded or uncertain physical operation before the protocol cutover. Keep the old shared-folder files; do not delete them during deployment.
 
 ## Campaign import
 
@@ -52,7 +62,7 @@ The frontend sends only the campaign folder ID. The backend resolves it beneath 
 ## Campaign execution
 
 - Start imports the queue and begins the first experiment.
-- Experiment tasks are issued sequentially through `instructions/<MACHINE_ID>/`.
+- Experiment tasks are issued through `instructions/<STATION_ID>/`. The physical machine ID and logical Station ID are separate; the Station ID owns the instruction, status, and instrument-health heartbeat.
 - A following experiment is started only after every step in the current experiment has completed.
 - A failed, blocked, or cancelled station task moves the campaign to `needs_attention`.
 - Retry sets a retry pointer for the failed step and creates a new task ID. The previous failed task and event remain in history.
