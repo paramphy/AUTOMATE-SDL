@@ -22,7 +22,6 @@ from typing import Any
 
 MACHINE_ID = "SIMULATION-PC"
 STATION_ID = "THERMODYNAMIC_DATABASE_GENERATOR"
-INSTRUMENT_ID = "THERMODYNAMIC_DATABASE_GENERATOR"
 
 SHARED_FOLDER = Path(
     r"\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration"
@@ -87,7 +86,7 @@ def instruction_targets_station(path: Path) -> bool:
     except (OSError, ValueError) as exc:
         logging.warning("Skipping unreadable instruction %s: %s", path.name, exc)
         return False
-    return task.get("station_id") == STATION_ID and task.get("machine_id") == MACHINE_ID and task.get("instrument_id") == INSTRUMENT_ID
+    return task.get("station_id") == STATION_ID and task.get("machine_id") == MACHINE_ID
 
 
 def configure_logging() -> None:
@@ -159,7 +158,6 @@ def publish_status(task_id: str, status: str, **extra: Any) -> None:
     payload = {
         "machine_id": MACHINE_ID,
         "station_id": STATION_ID,
-        "instrument_id": INSTRUMENT_ID,
         "task_id": task_id,
         "status": status,
         "updated_at": utc_now(),
@@ -178,7 +176,6 @@ def _write_heartbeat_files(machine_state: str, instrument_state: str, message: s
         {
             "station_id": STATION_ID,
             "machine_id": MACHINE_ID,
-            "instrument_id": INSTRUMENT_ID,
             "hostname": socket.gethostname(),
             "state": machine_state,
             "updated_at": timestamp,
@@ -198,10 +195,9 @@ def _write_heartbeat_files(machine_state: str, instrument_state: str, message: s
         },
     )
     atomic_write_json(
-        SHARED_FOLDER / "heartbeat" / "instruments" / f"{INSTRUMENT_ID}.json",
+        SHARED_FOLDER / "heartbeat" / "instruments" / f"{STATION_ID}.json",
         {
             "machine_id": MACHINE_ID,
-            "instrument_id": INSTRUMENT_ID,
             "instrument_type": "simulation",
             "state": instrument_state,
             "software_version": SOFTWARE_VERSION,
@@ -266,9 +262,9 @@ def process_instruction(instruction_path: Path) -> None:
             raise ValueError(
                 f"Instruction targets machine {task.get('machine_id')}, not {MACHINE_ID}"
             )
-        if task.get("instrument_id") != INSTRUMENT_ID:
+        if task.get("instrument_id") != STATION_ID:
             raise ValueError(
-                f"Instruction targets {task.get('instrument_id')}, not {INSTRUMENT_ID}"
+                f"Instruction targets {task.get('instrument_id')}, not {STATION_ID}"
             )
 
         available, message = check_instrument()
@@ -316,7 +312,7 @@ def main() -> None:
     logging.info("=" * 68)
     logging.info("Thermodynamic Database Generator Station starting")
     logging.info("Machine: %s", MACHINE_ID)
-    logging.info("Instrument: %s", INSTRUMENT_ID)
+    logging.info("Station: %s", STATION_ID)
     logging.info("Shared folder: %s", SHARED_FOLDER)
     logging.info("Instruction inbox: %s", inbox)
     logging.info("=" * 68)
@@ -326,7 +322,7 @@ def main() -> None:
     heartbeat_thread = threading.Thread(
         target=_heartbeat_worker,
         args=(heartbeat_stop,),
-        name=f"{INSTRUMENT_ID}-heartbeat",
+        name=f"{STATION_ID}-heartbeat",
         daemon=True,
     )
     heartbeat_thread.start()
