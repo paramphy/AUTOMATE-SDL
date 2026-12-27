@@ -21,6 +21,7 @@ from typing import Any
 
 # ---------------------------- Station configuration -------------------------
 MACHINE_ID = "CHANGE-ME-PC"
+STATION_ID = "CHANGE-ME-STATION"
 INSTRUMENT_ID = "CHANGE-ME-INSTRUMENT"
 # Set True for exactly one station process per physical machine. Other
 # instruments on the same PC should publish only their instrument heartbeat.
@@ -111,7 +112,7 @@ def instruction_targets_station(path: Path) -> bool:
     except (OSError, ValueError) as exc:
         logging.warning("Skipping unreadable instruction %s: %s", path.name, exc)
         return False
-    return task.get("machine_id") == MACHINE_ID and task.get("instrument_id") == INSTRUMENT_ID
+    return task.get("station_id") == STATION_ID and task.get("machine_id") == MACHINE_ID and task.get("instrument_id") == INSTRUMENT_ID
 
 
 def safe_folder_name(value: str, field_name: str) -> str:
@@ -243,13 +244,17 @@ def shutdown() -> None:
 
 # ------------------------------- Station loop -------------------------------
 def publish_status(task_id: str, status: str, **extra: Any) -> None:
-    payload = {"machine_id": MACHINE_ID, "instrument_id": INSTRUMENT_ID,
+    payload = {"machine_id": MACHINE_ID, "station_id": STATION_ID, "instrument_id": INSTRUMENT_ID,
                "task_id": task_id, "status": status, "updated_at": utc_now(), **extra}
-    atomic_write_json(SHARED_FOLDER / "status" / MACHINE_ID / f"{task_id}.json", payload)
+    atomic_write_json(SHARED_FOLDER / "status" / STATION_ID / f"{task_id}.json", payload)
 
 
 def _write_heartbeat_files(machine_state: str, instrument_state: str, message: str, current_task_id: str | None = None) -> None:
     timestamp = utc_now()
+    atomic_write_json(SHARED_FOLDER / "heartbeat" / "stations" / f"{STATION_ID}.json", {
+        "station_id": STATION_ID, "machine_id": MACHINE_ID, "instrument_id": INSTRUMENT_ID,
+        "hostname": socket.gethostname(), "state": machine_state,
+        "updated_at": timestamp, "message": message, "current_task_id": current_task_id})
     if PUBLISH_MACHINE_HEARTBEAT:
         atomic_write_json(SHARED_FOLDER / "heartbeat" / "machines" / f"{MACHINE_ID}.json", {
             "machine_id": MACHINE_ID, "hostname": socket.gethostname(), "state": machine_state,
@@ -302,8 +307,10 @@ def process_instruction(instruction_path: Path) -> None:
         for key in ("operation", "experiment_id", "experiment_name"):
             if not task.get(key):
                 raise ValueError(f"Missing required instruction field: {key}")
+        if task.get("station_id") != STATION_ID:
+            raise ValueError(f"Instruction targets Station {task.get('station_id')}, not {STATION_ID}")
         if task.get("machine_id") != MACHINE_ID:
-            raise ValueError(f"Instruction targets {task.get('machine_id')}, not {MACHINE_ID}")
+            raise ValueError(f"Instruction targets machine {task.get('machine_id')}, not {MACHINE_ID}")
         if task.get("instrument_id") != INSTRUMENT_ID:
             raise ValueError(f"Instruction targets {task.get('instrument_id')}, not {INSTRUMENT_ID}")
         available, message = check_instrument()
@@ -344,7 +351,7 @@ def process_instruction(instruction_path: Path) -> None:
 
 def main() -> None:
     configure_logging()
-    inbox = SHARED_FOLDER / "instructions" / MACHINE_ID
+    inbox = SHARED_FOLDER / "instructions" / STATION_ID
     last_heartbeat = 0.0
     last_check = 0.0
     instrument_state, instrument_message = "unknown", "Not checked yet"
@@ -352,7 +359,7 @@ def main() -> None:
 
     try:
         inbox.mkdir(parents=True, exist_ok=True)
-        logging.info("Configuration: machine=%s instrument=%s shared_folder=%s", MACHINE_ID, INSTRUMENT_ID, SHARED_FOLDER)
+        logging.info("Configuration: machine=%s station=%s instrument=%s shared_folder=%s", MACHINE_ID, STATION_ID, INSTRUMENT_ID, SHARED_FOLDER)
         initialise()
         logging.info("Station initialised; watching instruction folder %s", inbox)
         heartbeat_stop = threading.Event()
