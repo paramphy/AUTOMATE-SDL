@@ -70,6 +70,7 @@ def test_nomad_manifest_reader_summarizes_upload_states(tmp_path, monkeypatch):
     result = data_api.list_nomad_manifests()
 
     assert result["summary"] == {
+        "campaigns": 0,
         "total": 4,
         "uploaded": 1,
         "in_progress": 1,
@@ -81,6 +82,64 @@ def test_nomad_manifest_reader_summarizes_upload_states(tmp_path, monkeypatch):
     assert records["EXP_FAILED"]["upload_state"] == "ERROR"
     assert records["EXP_FAILED"]["errors"] == ["Upload failed"]
     assert records["EXP_MISSING"]["upload_state"] == "ERROR"
+
+
+def test_nomad_manifest_reader_discovers_nested_campaigns_and_standalone_experiments(
+    tmp_path, monkeypatch
+):
+    data_directory = _set_data_directory(tmp_path, monkeypatch)
+
+    campaign = data_directory / "Cu-S_SULF_20261227T090000Z"
+    first_experiment = campaign / "Cu-S_SULF_t30m_P5mT_001"
+    second_experiment = campaign / "Cu-S_SULF_t60m_P5mT_002"
+    first_experiment.mkdir(parents=True)
+    second_experiment.mkdir(parents=True)
+    _write_manifest(first_experiment, upload_status="UPLOADED", upload_id="uploaded-1")
+    _write_manifest(second_experiment, upload_status="CREATED", upload_id="active-2")
+
+    campaign_run_two = data_directory / "Cu-S_SULF_20261227T090000Z__RUN2"
+    third_experiment = campaign_run_two / "Cu-S_SULF_t30m_P5mT_001"
+    third_experiment.mkdir(parents=True)
+    # Missing manifest remains visible as an experiment error.
+    
+    standalone = data_directory / "standalone" / "Cu-Zn_standalone_test"
+    standalone.mkdir(parents=True)
+    _write_manifest(standalone, upload_status="UPLOADED", upload_id="uploaded-standalone")
+
+    legacy_experiment = data_directory / "EXP_LEGACY_FLAT"
+    legacy_experiment.mkdir()
+    _write_manifest(legacy_experiment, upload_status="FAILED", upload_id=None, upload_error="Legacy upload failed")
+
+    backup_campaign = data_directory / "Cu-S_SULF_20261227T090000Z.backup-run3-ab12cd34"
+    backup_experiment = backup_campaign / "Cu-S_SULF_t30m_P5mT_001"
+    backup_experiment.mkdir(parents=True)
+    _write_manifest(backup_experiment, upload_status="UPLOADED")
+
+    result = data_api.list_nomad_manifests()
+
+    assert result["summary"] == {
+        "campaigns": 2,
+        "total": 5,
+        "uploaded": 2,
+        "in_progress": 1,
+        "upload_ids_in_progress": 1,
+        "errors": 2,
+    }
+    records = {item["folder_name"]: item for item in result["experiments"]}
+    assert records[
+        "Cu-S_SULF_20261227T090000Z/Cu-S_SULF_t30m_P5mT_001"
+    ]["upload_state"] == "UPLOADED"
+    assert records[
+        "Cu-S_SULF_20261227T090000Z/Cu-S_SULF_t60m_P5mT_002"
+    ]["upload_state"] == "IN_PROGRESS"
+    assert records[
+        "Cu-S_SULF_20261227T090000Z__RUN2/Cu-S_SULF_t30m_P5mT_001"
+    ]["upload_state"] == "ERROR"
+    assert records[
+        "standalone/Cu-Zn_standalone_test"
+    ]["upload_state"] == "UPLOADED"
+    assert records["EXP_LEGACY_FLAT"]["upload_state"] == "ERROR"
+    assert not any("backup-run" in name for name in records)
 
 
 def test_nomad_manifest_reader_reports_invalid_json(tmp_path, monkeypatch):
