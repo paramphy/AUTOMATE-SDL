@@ -16,7 +16,7 @@ from app.core.config import (
 )
 from app.database.session import get_db
 from app.models import Instrument, Task, TaskEvent
-from app.services_orchestration import _heartbeat_is_fresh, _parse_dt, utcnow
+from app.services_orchestration import _heartbeat_is_fresh, _parse_dt, _task_station_id, utcnow
 
 router = APIRouter()
 
@@ -44,6 +44,7 @@ def list_tasks(db: Session = Depends(get_db)):
             'operation': t.operation or t.task_type,
             'status': t.status,
             'machine_id': t.machine.machine_id if t.machine else None,
+            'station_id': _task_station_id(t),
             'machine_name': t.machine.name if t.machine else None,
             'instrument_id': t.instrument_id,
             'destination': t.destination,
@@ -78,7 +79,7 @@ def _quarantine_unclaimed_instruction(task: Task) -> Path | None:
     instruction = (
         Path(SHARED_ROOT)
         / INSTRUCTION_DIRECTORY
-        / task.machine.machine_id
+        / _task_station_id(task)
         / f"{task.task_id}.json"
     )
     if not instruction.exists():
@@ -98,7 +99,7 @@ def _restore_quarantined_instruction(quarantined: Path | None, task: Task) -> No
     instruction = (
         Path(SHARED_ROOT)
         / INSTRUCTION_DIRECTORY
-        / task.machine.machine_id
+        / _task_station_id(task)
         / f"{task.task_id}.json"
     )
     if not instruction.exists():
