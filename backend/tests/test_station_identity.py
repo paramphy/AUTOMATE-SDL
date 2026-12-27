@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from app import services_orchestration as orchestration
 
 
-def test_two_stations_on_one_machine_resolve_to_distinct_station_ids(monkeypatch):
+def test_two_stations_on_one_machine_have_independent_station_identities(monkeypatch):
     config = {
         "routes": {
             "sulfurization": "SULFURIZATION",
@@ -15,18 +15,8 @@ def test_two_stations_on_one_machine_resolve_to_distinct_station_ids(monkeypatch
             "thorcam": "camera.capture",
         },
         "stations": {
-            "SULFURIZATION": {
-                "machine_id": "SULFURIZATION-PC",
-                "instruments": ["SULFURIZATION"],
-            },
-            "THORCAM": {
-                "machine_id": "SULFURIZATION-PC",
-                "instruments": ["THORCAM"],
-            },
-        },
-        "technique_instruments": {
-            "sulfurization": "SULFURIZATION",
-            "thorcam": "THORCAM",
+            "SULFURIZATION": {"machine_id": "SULFURIZATION-PC"},
+            "THORCAM": {"machine_id": "SULFURIZATION-PC"},
         },
         "settings": {"demo_mode_enabled": False},
     }
@@ -57,10 +47,12 @@ def test_two_stations_on_one_machine_resolve_to_distinct_station_ids(monkeypatch
         "SULFURIZATION-PC",
         "SULFURIZATION-PC",
     ]
+    # A Station ID is also the identity of its sole instrument.
     assert [orchestration._resolve_step_instrument(step) for step in steps] == [
         "SULFURIZATION",
         "THORCAM",
     ]
+    assert all("instrument_id" not in step for step in steps)
 
 
 def test_instruction_and_status_paths_are_station_scoped(monkeypatch, tmp_path):
