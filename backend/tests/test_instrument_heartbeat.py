@@ -77,14 +77,15 @@ def test_live_instrument_heartbeat_keeps_shared_machine_online(monkeypatch, tmp_
         db.commit()
 
         heartbeat_path = (
-            tmp_path / "heartbeat" / "instruments" / "SULFURIZATION.json"
+            tmp_path / "heartbeat" / "stations" / "SULFURIZATION.json"
         )
         heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
         heartbeat_path.write_text(
             json.dumps({
+                "station_id": "SULFURIZATION",
                 "machine_id": "SULFURIZATION-PC",
-                "instrument_id": "SULFURIZATION",
-                "state": "ready",
+                "state": "online",
+                "instrument_state": "ready",
                 "alive": True,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }),
