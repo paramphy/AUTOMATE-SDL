@@ -456,9 +456,9 @@ def test_create_next_task_waits_for_station_heartbeat_then_issues(monkeypatch, t
         db.flush()
 
         config = {
-            "routes": {"sputtering": "DEPOSITION-PC"},
+            "routes": {"sputtering": "DEPOSITION"},
             "operations": {"sputtering": "sputtering"},
-            "stations": {"DEPOSITION-PC": {"instruments": ["SPUTTERING"]}},
+            "stations": {"DEPOSITION": {"machine_id": "DEPOSITION-PC"}},
             "settings": {"demo_mode_enabled": False},
         }
         monkeypatch.setattr(orchestration, "load_config", lambda: config)
@@ -1164,9 +1164,9 @@ def _output_conflict_experiment(db, monkeypatch, tmp_path, experiment_id="EXP_OU
         orchestration,
         "load_config",
         lambda: {
-            "routes": {"sputtering": "DEPOSITION-PC"},
+            "routes": {"sputtering": "DEPOSITION"},
             "operations": {"sputtering": "sputtering"},
-            "stations": {"DEPOSITION-PC": {"instruments": ["SPUTTERING"]}},
+            "stations": {"DEPOSITION": {"machine_id": "DEPOSITION-PC"}},
             "settings": {"demo_mode_enabled": False},
         },
     )
@@ -1757,7 +1757,7 @@ def test_unconfigured_deposition_method_is_rejected(monkeypatch):
         orchestration,
         "load_config",
         lambda: {
-            "routes": {"sputtering": "DEPOSITION-PC"},
+            "routes": {"sputtering": "DEPOSITION"},
             "operations": {"sputtering": "sputtering"},
         },
     )
