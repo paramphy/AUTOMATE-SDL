@@ -402,6 +402,11 @@ def write_experiment_progress(db: Session, exp: Experiment) -> Path:
     source_doc, planned_steps = parse_experiment_yaml(exp.source_yaml or "")
     document = dict(source_doc)
 
+    # The setup YAML keeps the source experiment ID (for example, exp001).
+    # A campaign import assigns a distinct runtime ID to each execution, so
+    # the progress snapshot must identify the Experiment record being tracked.
+    document["experiment_id"] = exp.experiment_id
+
     # areal_density is no longer part of the experiment schema. Do not carry
     # this legacy field forward from older campaign files.
     materials = document.get("materials")
