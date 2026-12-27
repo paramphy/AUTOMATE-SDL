@@ -94,21 +94,32 @@ def test_nomad_manifest_reader_discovers_nested_campaigns_and_standalone_experim
     second_experiment = campaign / "Cu-S_SULF_t60m_P5mT_002"
     first_experiment.mkdir(parents=True)
     second_experiment.mkdir(parents=True)
-    _write_manifest(first_experiment, upload_status="UPLOADED", upload_id="uploaded-1")
-    _write_manifest(second_experiment, upload_status="CREATED", upload_id="active-2")
+    _write_manifest(
+        first_experiment, upload_status="UPLOADED", upload_id="uploaded-1"
+    )
+    _write_manifest(
+        second_experiment, upload_status="CREATED", upload_id="active-2"
+    )
 
     campaign_run_two = data_directory / "Cu-S_SULF_20261227T090000Z__RUN2"
     third_experiment = campaign_run_two / "Cu-S_SULF_t30m_P5mT_001"
     third_experiment.mkdir(parents=True)
     # Missing manifest remains visible as an experiment error.
-    
+
     standalone = data_directory / "standalone" / "Cu-Zn_standalone_test"
     standalone.mkdir(parents=True)
-    _write_manifest(standalone, upload_status="UPLOADED", upload_id="uploaded-standalone")
+    _write_manifest(
+        standalone, upload_status="UPLOADED", upload_id="uploaded-standalone"
+    )
 
     legacy_experiment = data_directory / "EXP_LEGACY_FLAT"
     legacy_experiment.mkdir()
-    _write_manifest(legacy_experiment, upload_status="FAILED", upload_id=None, upload_error="Legacy upload failed")
+    _write_manifest(
+        legacy_experiment,
+        upload_status="FAILED",
+        upload_id=None,
+        upload_error="Legacy upload failed",
+    )
 
     backup_campaign = data_directory / "Cu-S_SULF_20261227T090000Z.backup-run3-ab12cd34"
     backup_experiment = backup_campaign / "Cu-S_SULF_t30m_P5mT_001"
