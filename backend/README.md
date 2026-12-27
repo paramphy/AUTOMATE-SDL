@@ -30,6 +30,16 @@ Existing installations retain their existing user record during upgrade. Sign in
 
 This release keeps one local operator account, so the audit trail cannot distinguish individual operators. It is not an internet-facing security system. Keep the backend port accessible only on the trusted laboratory network. The signing key is generated at backend/data/auth_secret.key; preserve it with the local backend data.
 
+## Database migration
+
+The Station identity protocol adds `tasks.station_id`. Before starting the updated backend against an existing SQLite database, run the Alembic migration from the `backend` directory:
+
+```powershell
+python -m alembic upgrade head
+```
+
+This updates the existing database in place; do not delete or recreate the SQLite database. Back it up before upgrading.
+
 ## Campaign import
 
 The backend expects the Campaign Manager output structure:
