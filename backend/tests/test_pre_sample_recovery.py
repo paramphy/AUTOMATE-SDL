@@ -21,18 +21,16 @@ def _session():
     return engine, factory()
 
 
-def test_repeated_thorcam_step_resolves_instrument_from_canonical_technique(monkeypatch):
+def test_repeated_thorcam_step_resolves_directly_to_station(monkeypatch):
     from app import services_orchestration as orchestration
 
     config = {
         "stations": {
             "SULFURIZATION": {
                 "machine_id": "SULFURIZATION-PC",
-                "instruments": ["SULFURIZATION"],
             },
             "THORCAM": {
                 "machine_id": "SULFURIZATION-PC",
-                "instruments": ["THORCAM"],
             }
         }
     }
@@ -52,9 +50,8 @@ def test_unresolved_instrument_is_not_silently_accepted(monkeypatch):
 
     config = {
         "stations": {
-            "SULFURIZATION-PC": {
-                "instruments": ["SULFURIZATION", "THORCAM"],
-            }
+            "SULFURIZATION": {"machine_id": "SULFURIZATION-PC"},
+            "THORCAM": {"machine_id": "SULFURIZATION-PC"}
         }
     }
     monkeypatch.setattr(orchestration, "load_config", lambda: config)
@@ -83,6 +80,7 @@ def test_stop_compare_and_set_does_not_cancel_after_dispatch_claim_wins(monkeypa
             name="Dispatch race",
             status="dispatch_pending",
             machine_id=machine.id,
+            station_id="THORCAM",
             instrument_id="THORCAM",
         )
         db.add(task)
@@ -141,7 +139,7 @@ def test_dispatch_recovery_quarantines_duplicate_unclaimed_instruction(monkeypat
         db.add(task)
         db.commit()
 
-        inbox = tmp_path / "instructions" / "TEST-PC"
+        inbox = tmp_path / "instructions" / "THORCAM"
         inbox.mkdir(parents=True)
         instruction = inbox / "task-duplicate-dispatch.json"
         claimed = inbox / "task-duplicate-dispatch.json.claimed"
@@ -196,11 +194,12 @@ def test_mark_failed_accepts_recoverable_tasks_when_heartbeat_reports_other_task
         db.add(task)
         db.commit()
 
-        heartbeat_path = tmp_path / "heartbeat" / "instruments" / "THORCAM.json"
+        heartbeat_path = tmp_path / "heartbeat" / "stations" / "THORCAM.json"
         heartbeat_path.parent.mkdir(parents=True)
         heartbeat_path.write_text(json.dumps({
-            "instrument_id": "THORCAM",
-            "state": "ready",
+            "station_id": "THORCAM",
+            "instrument_state": "ready",
+            "state": "online",
             "updated_at": now.isoformat(),
             "current_task_id": None,
         }))
@@ -265,8 +264,9 @@ def test_mark_failed_refuses_when_heartbeat_still_reports_same_task(monkeypatch,
         heartbeat_path = tmp_path / "heartbeat" / "instruments" / "THORCAM.json"
         heartbeat_path.parent.mkdir(parents=True)
         heartbeat_path.write_text(json.dumps({
-            "instrument_id": "THORCAM",
-            "state": "waiting_for_operator",
+            "station_id": "THORCAM",
+            "instrument_state": "waiting_for_operator",
+            "state": "online",
             "updated_at": now.isoformat(),
             "current_task_id": "task-current",
         }))
@@ -358,22 +358,20 @@ characterization:
     enabled: true
   - technique: demo_measurement
     enabled: true
-    machine_id: DEMO-PC
-    instrument_id: DEMO-INSTRUMENT-A
+    station_id: DEMO_SIMULATOR_A
   - technique: demo_measurement
     enabled: true
-    machine_id: DEMO-PC
-    instrument_id: DEMO-INSTRUMENT-B
+    station_id: DEMO_SIMULATOR_B
   - technique: thermodynamic_database_generation
     enabled: true
 """
 
     _, steps = orchestration.parse_experiment_yaml(source)
     assert [orchestration._resolve_step_instrument(step) for step in steps] == [
-        "DEMO-INSTRUMENT",
-        "DEMO-INSTRUMENT",
-        "DEMO-INSTRUMENT-A",
-        "DEMO-INSTRUMENT-B",
+        "DEMO_SIMULATOR",
+        "DEMO_SIMULATOR",
+        "DEMO_SIMULATOR_A",
+        "DEMO_SIMULATOR_B",
         "THERMODYNAMIC_DATABASE_GENERATOR",
     ]
 
@@ -383,20 +381,16 @@ def test_import_validation_rejects_a_technique_mapped_to_another_station_instrum
 
     config = {
         "routes": {
-            "sputtering": "DEPOSITION-PC",
-            "demo_measurement": "DEMO-PC",
+            "sputtering": "DEPOSITION",
+            "demo_measurement": "DEMO_SIMULATOR",
         },
         "operations": {
             "sputtering": "sputtering",
             "demo_measurement": "demo_measurement",
         },
-        "technique_instruments": {
-            "sputtering": "SPUTTERING",
-            "demo_measurement": "NOT-REGISTERED",
-        },
         "stations": {
-            "DEPOSITION-PC": {"instruments": ["SPUTTERING"]},
-            "DEMO-PC": {"instruments": ["DEMO-INSTRUMENT"]},
+            "DEPOSITION": {"machine_id": "DEPOSITION-PC"},
+            "DEMO_SIMULATOR": {"machine_id": "DEMO-PC"},
         },
         "settings": {"demo_mode_enabled": True},
     }
@@ -417,8 +411,8 @@ characterization:
 """
 
     _, steps = orchestration.parse_experiment_yaml(source)
-    with pytest.raises(ValueError, match="No configured instrument matches workflow technique"):
-        orchestration.validate_step_instruments(steps)
+    with pytest.raises(ValueError, match="No configured Station route"):
+        orchestration.parse_experiment_yaml(source)
 
 
 @pytest.mark.parametrize("retry_path", ["campaign", "standalone"])
@@ -432,20 +426,16 @@ def test_second_retry_after_scheduler_error_resends_failed_final_step(
     engine, db = _session()
     config = {
         "routes": {
-            "sputtering": "DEPOSITION-PC",
-            "sulfurization": "SULFURIZATION-PC",
+            "sputtering": "DEPOSITION",
+            "sulfurization": "SULFURIZATION",
         },
         "operations": {
             "sputtering": "sputtering",
             "sulfurization": "sulfurization",
         },
-        "technique_instruments": {
-            "sputtering": "SPUTTERING",
-            "sulfurization": "SULFURIZATION",
-        },
         "stations": {
-            "DEPOSITION-PC": {"instruments": ["SPUTTERING"]},
-            "SULFURIZATION-PC": {"instruments": ["SULFURIZATION"]},
+            "DEPOSITION": {"machine_id": "DEPOSITION-PC"},
+            "SULFURIZATION": {"machine_id": "SULFURIZATION-PC"},
         },
         "settings": {"demo_mode_enabled": False},
     }
@@ -453,7 +443,7 @@ def test_second_retry_after_scheduler_error_resends_failed_final_step(
     monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
     monkeypatch.setattr(orchestration, "OUTPUT_DIRECTORY", "data")
     monkeypatch.setattr(
-        orchestration, "_station_is_ready", lambda db, station_id, machine_id, instrument_id: True
+        orchestration, "_station_is_ready", lambda db, station_id, machine_id: True
     )
 
     try:
