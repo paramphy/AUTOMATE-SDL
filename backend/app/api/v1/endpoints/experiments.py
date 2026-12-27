@@ -10,7 +10,7 @@ from app.services_orchestration import (
     is_output_conflict_task,
     output_conflict_message,
     parse_experiment_yaml,
-    validate_step_instruments,
+    validate_step_stations,
     resolve_output_conflict,
     SHARED_ROOT,
     OUTPUT_DIRECTORY,
@@ -66,7 +66,7 @@ def list_experiments(offset: int = 0, limit: int = 10, db: Session = Depends(get
 def import_experiment(payload: ExperimentImport, db: Session = Depends(get_db)):
     try:
         doc, steps = parse_experiment_yaml(payload.yaml_text)
-        validate_step_instruments(steps)
+        validate_step_stations(steps)
     except Exception as exc:
         raise HTTPException(422, str(exc))
     experiment_id = str(doc["experiment_id"])
