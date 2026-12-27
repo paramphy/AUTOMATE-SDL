@@ -261,7 +261,7 @@ def test_mark_failed_refuses_when_heartbeat_still_reports_same_task(monkeypatch,
         db.add(task)
         db.commit()
 
-        heartbeat_path = tmp_path / "heartbeat" / "instruments" / "THORCAM.json"
+        heartbeat_path = tmp_path / "heartbeat" / "stations" / "THORCAM.json"
         heartbeat_path.parent.mkdir(parents=True)
         heartbeat_path.write_text(json.dumps({
             "station_id": "THORCAM",
