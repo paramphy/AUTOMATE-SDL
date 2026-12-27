@@ -190,6 +190,7 @@ def test_mark_failed_accepts_recoverable_tasks_when_heartbeat_reports_other_task
             name="Recoverable capture",
             status=task_status,
             machine_id=machine.id,
+            station_id="THORCAM",
             instrument_id="THORCAM",
         )
         db.add(task)
@@ -257,6 +258,7 @@ def test_mark_failed_refuses_when_heartbeat_still_reports_same_task(monkeypatch,
             name="Currently active capture",
             status="waiting_for_operator",
             machine_id=machine.id,
+            station_id="THORCAM",
             instrument_id="THORCAM",
         )
         db.add(task)
@@ -497,6 +499,7 @@ characterization: []
             name="Sulfurization",
             status="failed",
             machine_id=sulfurization_machine.id,
+            station_id="SULFURIZATION",
             instrument_id="SULFURIZATION",
             experiment_id=experiment.id,
         )
