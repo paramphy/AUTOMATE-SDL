@@ -21,6 +21,7 @@ from typing import Any
 MACHINE_ID = "DEMO-PC"
 STATION_ID = "PI_DEMO"
 INSTRUMENT_ID = "PI-DEMO"
+PUBLISH_MACHINE_HEARTBEAT = False
 SHARED_FOLDER = Path(r"\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration")  # Shared root; override for a local demo.
 POLL_INTERVAL_S = 2.0
 HEARTBEAT_INTERVAL_S = 10.0
