@@ -1,5 +1,6 @@
 # SDL Control Center / Orchestrator configuration
-# MACHINE_ID = physical PC; STATION_ID = independent Station process.
+# MACHINE_ID identifies a physical computer; STATION_ID identifies one
+# Station process and its single, exclusively controlled instrument.
 paths:
   data_directory: data
   database: data/sdl_control.db
@@ -18,43 +19,44 @@ settings:
 nomad:
   base_url: "http://localhost:80/nomad-oasis/api/v1"
   timeout_seconds: 3
+
+# Every Station controls exactly one instrument. Its STATION_ID is also the
+# instrument identity; no separate instrument registry or routing ID is needed.
 stations:
   DEPOSITION:
     name: Deposition Station
     machine_id: DEPOSITION-PC
-    instruments: [SPUTTERING]
   SULFURIZATION:
     name: Sulfurization Station
     machine_id: SULFURIZATION-PC
-    instruments: [SULFURIZATION]
   THORCAM:
     name: ThorCam Station
     machine_id: SULFURIZATION-PC
-    instruments: [THORCAM]
   HYPERSPECTRAL:
     name: Hyperspectral Station
     machine_id: HYPERSPECTRAL-PC
-    instruments: [HYPERSPECTRAL]
   SHEET_RESISTANCE:
     name: Sheet Resistance Station
     machine_id: SHEET-RESISTANCE-PC
-    instruments: [SHEET_RESISTANCE]
   SEM_EDS:
     name: SEM-EDS Station
     machine_id: SEM-EDS-PC
-    instruments: [SEM_EDS]
   DEMO_SIMULATOR:
     name: Demo Simulator Station
     machine_id: DEMO-PC
-    instruments: [DEMO-INSTRUMENT, DEMO-INSTRUMENT-A, DEMO-INSTRUMENT-B]
+  DEMO_SIMULATOR_A:
+    name: Demo Simulator A Station
+    machine_id: DEMO-PC
+  DEMO_SIMULATOR_B:
+    name: Demo Simulator B Station
+    machine_id: DEMO-PC
   PI_DEMO:
     name: PI Demo Station
     machine_id: DEMO-PC
-    instruments: [PI-DEMO]
   THERMODYNAMIC_DATABASE_GENERATOR:
     name: Thermodynamic Database Generator Station
     machine_id: SIMULATION-PC
-    instruments: [THERMODYNAMIC_DATABASE_GENERATOR]
+
 routes:
   sputtering: DEPOSITION
   sulfurization: SULFURIZATION
@@ -65,17 +67,7 @@ routes:
   demo_measurement: DEMO_SIMULATOR
   demo_analysis: DEMO_SIMULATOR
   thermodynamic_database_generation: THERMODYNAMIC_DATABASE_GENERATOR
-technique_instruments:
-  sputtering: SPUTTERING
-  sulfurization: SULFURIZATION
-  hyperspectral: HYPERSPECTRAL
-  sheet_resistance: SHEET_RESISTANCE
-  sem_eds: SEM_EDS
-  thorcam: THORCAM
-  thorlabs_camera: THORCAM
-  demo_measurement: DEMO-INSTRUMENT
-  demo_analysis: DEMO-INSTRUMENT
-  thermodynamic_database_generation: THERMODYNAMIC_DATABASE_GENERATOR
+
 operations:
   sputtering: sputtering
   sulfurization: sulfurization
