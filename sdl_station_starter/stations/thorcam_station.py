@@ -496,7 +496,7 @@ def process_instruction(instruction_path: Path) -> None:
         if task.get("station_id") != STATION_ID:
             raise ValueError(f"Instruction targets Station {task.get('station_id')}, not {STATION_ID}")
         if task.get("machine_id") != MACHINE_ID:
-            raise ValueError(f"Instruction targets machine {task.get('machine_id')}, not {MACHINE_ID}
+            raise ValueError(f"Instruction targets machine {task.get('machine_id')}, not {MACHINE_ID}")
         if task.get("instrument_id") != INSTRUMENT_ID:
             raise ValueError(f"Instruction targets {task.get('instrument_id')}, not {INSTRUMENT_ID}")
 
@@ -552,7 +552,7 @@ def main() -> None:
 
     try:
         inbox.mkdir(parents=True, exist_ok=True)
-        logging.info("Configuration: machine=%s instrument=%s shared_folder=%s", MACHINE_ID, INSTRUMENT_ID, SHARED_FOLDER)
+        logging.info("Configuration: machine=%s station=%s instrument=%s shared_folder=%s", MACHINE_ID, STATION_ID, INSTRUMENT_ID, SHARED_FOLDER)
         initialise()
         logging.info("Station initialised; watching instruction folder %s", inbox)
         heartbeat_stop = threading.Event()
