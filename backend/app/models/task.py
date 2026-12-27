@@ -13,8 +13,8 @@ class Task(Base):
     machine_id = Column(Integer, ForeignKey("machines.id"), nullable=True)
     # Logical process identity, distinct from the physical computer identity.
     station_id = Column(String(100), nullable=True, index=True)
-    # Snapshot the instrument identity selected when this task is created.
-    # This lets the scheduler reserve individual instruments, not whole PCs.
+    # Legacy compatibility column. New tasks mirror station_id here; it is not
+    # an independent instrument identity and is not part of the file protocol.
     instrument_id = Column(String(100), nullable=True, index=True)
     experiment_id = Column(Integer, ForeignKey("experiments.id"), nullable=True)
     operation = Column(String(120), nullable=True)
