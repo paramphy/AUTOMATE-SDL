@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import re
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -12,6 +13,7 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from fastapi import APIRouter, HTTPException
+import yaml
 
 from app.core.config import APP_CONFIG, OUTPUT_DIRECTORY, SHARED_ROOT
 
@@ -162,6 +164,105 @@ def _discover_output_folders(
     return campaign_directories, experiment_directories
 
 
+
+
+def _normalise_output_name(value: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
+
+
+def _direct_file_count(directory: Path) -> int | None:
+    """Count files directly inside a technique folder without recursively scanning large data."""
+    try:
+        return sum(
+            1
+            for item in directory.iterdir()
+            if item.is_file() and not item.is_symlink()
+        )
+    except OSError:
+        return None
+
+
+def _workflow_outputs(experiment_directory: Path) -> list[dict[str, Any]]:
+    """Combine progress step flags with technique output folders for display.
+
+    This is local workflow/output information, not NOMAD upload state. The
+    manifest reader remains responsible for NOMAD status.
+    """
+    progress_steps = []
+    progress_path = experiment_directory / "experiment_progress.yaml"
+    if progress_path.is_file():
+        try:
+            document = yaml.safe_load(progress_path.read_text(encoding="utf-8"))
+            progress = document.get("progress") if isinstance(document, dict) else None
+            steps = progress.get("steps") if isinstance(progress, dict) else None
+            if isinstance(steps, list):
+                progress_steps = [step for step in steps if isinstance(step, dict)]
+        except (OSError, UnicodeError, yaml.YAMLError):
+            progress_steps = []
+
+    output_directories = _output_subdirectories(experiment_directory)
+    unmatched = list(output_directories)
+    workflow_outputs = []
+
+    for step in progress_steps:
+        step_id = str(step.get("step_id") or "")
+        step_name = str(step.get("name") or "")
+        aliases = [_normalise_output_name(step_id), _normalise_output_name(step_name)]
+        aliases = [alias for alias in aliases if alias]
+
+        match = next(
+            (
+                directory
+                for directory in unmatched
+                if _normalise_output_name(directory.name) in aliases
+            ),
+            None,
+        )
+        if match is None:
+            match = next(
+                (
+                    directory
+                    for directory in unmatched
+                    if any(
+                        _normalise_output_name(directory.name) in alias
+                        for alias in aliases
+                    )
+                ),
+                None,
+            )
+        if match is not None:
+            unmatched.remove(match)
+
+        workflow_outputs.append(
+            {
+                "step_id": step_id,
+                "name": step_name or step_id or "Workflow step",
+                "output_directory": match.name if match else None,
+                "file_count": _direct_file_count(match) if match else None,
+                "started": step.get("started") if isinstance(step.get("started"), bool) else None,
+                "stopped": step.get("stopped") if isinstance(step.get("stopped"), bool) else None,
+                "done": step.get("done") if isinstance(step.get("done"), bool) else None,
+            }
+        )
+
+    # Keep technique folders visible even if an older or incomplete progress
+    # file does not contain a corresponding workflow step.
+    for directory in unmatched:
+        workflow_outputs.append(
+            {
+                "step_id": directory.name.upper(),
+                "name": directory.name.replace("_", " ").title(),
+                "output_directory": directory.name,
+                "file_count": _direct_file_count(directory),
+                "started": None,
+                "stopped": None,
+                "done": None,
+            }
+        )
+
+    return workflow_outputs
+
+
 @router.get("/nomad-manifests")
 def list_nomad_manifests() -> dict[str, Any]:
     """Read experiment manifests from nested campaign and standalone folders."""
@@ -180,6 +281,7 @@ def list_nomad_manifests() -> dict[str, Any]:
             "manifest_status": "missing",
             "manifest": None,
             "manifest_error": None,
+            "workflow_outputs": _workflow_outputs(directory),
         }
 
         if not manifest_path.is_file():
