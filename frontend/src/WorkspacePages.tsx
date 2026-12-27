@@ -155,7 +155,7 @@ function DataStatus({ value }: { value?: string | null }) {
   return <span className={`workspace-data-status ${statusTone(value)}`}>{displayStatus(value)}</span>
 }
 
-function BooleanStatus({ value }: { value?: boolean }) {
+function BooleanStatus({ value }: { value?: boolean | null }) {
   return <span className="workspace-manifest-boolean">{value === undefined ? '—' : value ? 'Yes' : 'No'}</span>
 }
 
@@ -294,6 +294,29 @@ export function DataPage() {
                             </tbody>
                           </table>
                         </div>
+                        {record.workflow_outputs?.length > 0 && (
+                          <details className="workspace-measurement-details workspace-workflow-details">
+                            <summary>{record.workflow_outputs.length} workflow outputs, including deposition</summary>
+                            <div className="workspace-table-wrap">
+                              <table className="workspace-table workspace-measurement-table">
+                                <thead><tr><th>Workflow step</th><th>Output folder</th><th>Files</th><th>Started</th><th>Stopped</th><th>Done</th></tr></thead>
+                                <tbody>
+                                  {record.workflow_outputs.map(output => (
+                                    <tr key={output.step_id}>
+                                      <td>{output.name}</td>
+                                      <td><code>{output.output_directory || '—'}</code></td>
+                                      <td>{output.file_count ?? '—'}</td>
+                                      <td><BooleanStatus value={output.started} /></td>
+                                      <td><BooleanStatus value={output.stopped} /></td>
+                                      <td><BooleanStatus value={output.done} /></td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                            <p className="workspace-footnote">Workflow flags come from experiment_progress.yaml. File counts include direct files in each technique folder. These are local output details, not NOMAD upload states.</p>
+                          </details>
+                        )}
                       </details>
                     </td>
                   </tr>
