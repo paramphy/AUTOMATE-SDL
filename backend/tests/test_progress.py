@@ -169,10 +169,14 @@ def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp
 
         assert path.name == "experiment_progress.yaml"
         # Every original setup field, including nested process setpoints and
-        # campaign-definition references, remains at the document root.
-        assert {key: value for key, value in saved.items() if key != "progress"} == yaml.safe_load(SOURCE_YAML)
+        # campaign-definition references, remains at the document root. The
+        # progress file uses the runtime execution ID, not the source template ID.
+        expected_setup = yaml.safe_load(SOURCE_YAML)
+        expected_setup["experiment_id"] = experiment.experiment_id
+        assert {key: value for key, value in saved.items() if key != "progress"} == expected_setup
         assert saved["campaign_id"] == "CMP_TEST"
-        assert saved["experiment_id"] == "EXP_0009"
+        assert saved["experiment_id"] == experiment.experiment_id
+        assert saved["experiment_id"] != "EXP_0009"
         assert saved["campaign_definition"] == "../../campaign_master.yaml"
         assert saved["materials"]["elements"] == ["Cu", "Zn"]
         assert saved["materials"]["stoichiometry"] == {"Cu": 0.85, "Zn": 0.15}
