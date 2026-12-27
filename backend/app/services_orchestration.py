@@ -814,7 +814,7 @@ def _sync_station_registry(db: Session) -> None:
             instrument.name = instrument_name
             instrument.machine_id = machine.id
             if station.get("instrument_type"):
-                instrument.instrument_type = station.get("instrument_type')
+                instrument.instrument_type = station.get("instrument_type")
 
 
 def _apply_heartbeat(db: Session):
