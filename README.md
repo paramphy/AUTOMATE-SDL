@@ -308,9 +308,9 @@ Orchestration/
 ├── experiments/
 │   └── <EXPERIMENT_ID>.yaml
 ├── instructions/
-│   └── <MACHINE_ID>/
+│   └── <STATION_ID>/
 ├── status/
-│   └── <MACHINE_ID>/
+│   └── <STATION_ID>/
 ├── heartbeat/
 │   ├── machines/
 │   │   └── <MACHINE_ID>.json
@@ -340,7 +340,7 @@ Orchestration/
 
 The orchestrator publishes task instruction JSON files under instructions/<STATION_ID>/. Each Station validates station_id and machine_id before claiming a task. Stations publish task status JSON files under status/<STATION_ID>/. Each Station heartbeat at heartbeat/stations/<STATION_ID>.json reports both Station liveness and its instrument readiness; only one process per physical PC owns heartbeat/machines/<MACHINE_ID>.json.
 
-When a target station or instrument has no fresh heartbeat, the task remains visible as waiting_for_station. Once both machine and instrument heartbeats are fresh, the orchestrator commits a dispatch intent before publishing the instruction. A recovery pass reconciles the stable task ID against instruction, claimed, and status files so a scheduler restart does not create a second physical attempt. A fresh heartbeat from any configured instrument also confirms that the shared host is alive; one instrument process is not the sole owner of machine liveness. Station agents refresh heartbeat files from a background thread while operator dialogs or instrument operations block the main loop.
+When a target Station or its physical machine has no fresh heartbeat, the task remains visible as waiting_for_station. The Station heartbeat also reports its sole instrument's readiness, so the orchestrator can distinguish a live Station with an unavailable instrument from a ready Station. The orchestrator commits a dispatch intent before publishing the instruction. A recovery pass reconciles the stable task ID against instruction, claimed, and status files so a scheduler restart does not create a second physical attempt. Station agents refresh heartbeat files from a background thread while operator dialogs or instrument operations block the main loop.
 
 Station agents do not connect to the Control Center database or API. The shared-folder protocol is their communication channel.
 
@@ -356,7 +356,7 @@ The orchestrator refreshes this snapshot after each monitoring cycle and only re
 
 ### Heartbeat files
 
-Machine and instrument heartbeats are independent. Example machine heartbeat:
+Machine and Station heartbeats are independent. The Station heartbeat includes instrument readiness. Example machine heartbeat:
 
 ```json
 {
@@ -535,7 +535,7 @@ Demo endpoints are under `/api/v1/demo` and are available only when demo mode is
 - Confirm the Control Center backend and frontend start without errors.
 - Confirm `shared_root` is reachable from the Control Center computer.
 - Confirm every station agent uses the same shared root.
-- Confirm the station and instrument heartbeat files are being updated.
+- Confirm the machine heartbeat and the Station heartbeat (including `instrument_state`) are being updated.
 - Confirm the required campaign folder appears in the Campaigns import dropdown.
 - Import the campaign and inspect its planned experiments before starting.
 - Use the **Create a new data folder** output policy for the first run unless there is a deliberate reason to reuse an existing data root.
