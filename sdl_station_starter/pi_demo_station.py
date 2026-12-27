@@ -164,7 +164,7 @@ def shutdown() -> None:
 
 # ------------------------------- Station loop -------------------------------
 def publish_status(task_id: str, status: str, **extra: Any) -> None:
-    payload = {"machine_id": MACHINE_ID, "station_id": STATION_ID, "instrument_id": STATION_ID,
+    payload = {"machine_id": MACHINE_ID, "station_id": STATION_ID,
                "task_id": task_id, "status": status, "updated_at": utc_now(), **extra}
     atomic_write_json(SHARED_FOLDER / "status" / STATION_ID / f"{task_id}.json", payload)
 
@@ -172,9 +172,9 @@ def publish_status(task_id: str, status: str, **extra: Any) -> None:
 def _write_heartbeat_files(machine_state: str, instrument_state: str, message: str, current_task_id: str | None = None) -> None:
     timestamp = utc_now()
     atomic_write_json(SHARED_FOLDER / "heartbeat" / "stations" / f"{STATION_ID}.json", {
-        "station_id": STATION_ID, "machine_id": MACHINE_ID, "instrument_id": STATION_ID,
+        "station_id": STATION_ID, "machine_id": MACHINE_ID,
         "hostname": socket.gethostname(), "state": machine_state,
-        "updated_at": utc_now(), "message": message, "current_task_id": current_task_id})
+        "updated_at": utc_now(), "message": message, "current_task_id": current_task_id, "instrument_state": instrument_state})
     if PUBLISH_MACHINE_HEARTBEAT:
         atomic_write_json(SHARED_FOLDER / "heartbeat" / "machines" / f"{MACHINE_ID}.json", {
             "machine_id": MACHINE_ID, "hostname": socket.gethostname(), "state": machine_state,
