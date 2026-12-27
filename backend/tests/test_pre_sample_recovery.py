@@ -42,7 +42,7 @@ def test_repeated_thorcam_step_resolves_directly_to_station(monkeypatch):
         "machine_id": "SULFURIZATION-PC",
         "station_id": "THORCAM",
     }
-    assert orchestration._resolve_step_instrument(step) == "THORCAM"
+    assert orchestration._resolve_step_station(step) == "THORCAM"
 
 
 def test_unresolved_instrument_is_not_silently_accepted(monkeypatch):
@@ -61,7 +61,7 @@ def test_unresolved_instrument_is_not_silently_accepted(monkeypatch):
         "operation": "unknown.operation",
         "machine_id": "SULFURIZATION-PC",
     }
-    assert orchestration._resolve_step_instrument(step) is None
+    assert orchestration._resolve_step_station(step) is None
 
 
 def test_stop_compare_and_set_does_not_cancel_after_dispatch_claim_wins(monkeypatch, tmp_path):
@@ -370,7 +370,7 @@ characterization:
 """
 
     _, steps = orchestration.parse_experiment_yaml(source)
-    assert [orchestration._resolve_step_instrument(step) for step in steps] == [
+    assert [orchestration._resolve_step_station(step) for step in steps] == [
         "DEMO_SIMULATOR",
         "DEMO_SIMULATOR",
         "DEMO_SIMULATOR_A",
