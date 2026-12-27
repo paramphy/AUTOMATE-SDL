@@ -48,6 +48,15 @@ export type NomadManifest = {
   measurements?: Record<string, NomadMeasurement>
   updated_at?: string | null
 }
+export type NomadWorkflowOutput = {
+  step_id: string
+  name: string
+  output_directory: string | null
+  file_count: number | null
+  started: boolean | null
+  stopped: boolean | null
+  done: boolean | null
+}
 export type NomadManifestRecord = {
   folder_name: string
   experiment_id: string
@@ -56,6 +65,7 @@ export type NomadManifestRecord = {
   manifest_error: string | null
   upload_state: 'UPLOADED' | 'IN_PROGRESS' | 'ERROR' | 'NOT_STARTED'
   errors: string[]
+  workflow_outputs: NomadWorkflowOutput[]
 }
 export type NomadManifestSummary = {
   campaigns: number
