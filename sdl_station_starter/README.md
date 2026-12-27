@@ -18,7 +18,7 @@ The code uses the agreed paths only; it does not create extra protocol directori
 - `instructions/<STATION_ID>/task-*.json`
 - `status/<STATION_ID>/<task_id>.json`
 - `heartbeat/machines/<MACHINE_ID>.json`
-- `heartbeat/instruments/<INSTRUMENT_ID>.json`
+- Instrument readiness is included in `heartbeat/stations/<STATION_ID>.json`.
 
 When a task is claimed, the instruction is atomically renamed in-place to `task-....json.claimed`. The claimed file is deliberately retained. If the Station crashes, it will **not** silently repeat a physical operation. Inspect the instrument and status before manually deciding how to recover it.
 
@@ -67,7 +67,7 @@ The Station can run as a background process, but Tkinter needs an interactive de
 
 ## Task and status conventions
 
-Instruction JSON requires `operation`; recommended fields are `task_id`, `experiment_id`, `sample_id`, `machine_id`, `instrument_id`, `parameters`, and `operator_instructions`. The Station requires exact `machine_id` and `instrument_id` matches before claiming an instruction. Each instrument agent skips instructions addressed to other instruments sharing the same machine inbox.
+Instruction JSON requires `operation`; recommended fields are `task_id`, `experiment_id`, `sample_id`, `machine_id`, `station_id`, `parameters`, and `operator_instructions`. The Station validates exact `machine_id` and `station_id` matches before claiming an instruction.
 
 Statuses currently published: `waiting_for_operator`, `running`, `completed`, `blocked`, `cancelled`, `failed`. Machine heartbeat states include `online`, `busy`, `offline`; instrument heartbeat states include `ready`, `unavailable`, `waiting_for_operator`, `busy`, `fault`, `offline`.
 
@@ -76,14 +76,13 @@ This is a starter protocol, not yet a full production recovery mechanism. Ensure
 
 ## Station identity (protocol 1.1)
 
-Every Station configuration must define three independent identifiers:
+Every Station configuration defines two identities:
 
 - `MACHINE_ID`: physical computer (for example, `SULFURIZATION-PC`).
-- `STATION_ID`: unique running Station process (for example, `THORCAM` or `SULFURIZATION`).
-- `INSTRUMENT_ID`: instrument controlled by that process.
+- `STATION_ID`: independently running Station process and the identity of its one exclusively controlled instrument (for example, `THORCAM` or `SULFURIZATION`).
 
-The orchestrator writes each task to `instructions/<STATION_ID>/` and reads the matching status from `status/<STATION_ID>/`. The task JSON contains all three identifiers. A Station must validate all three before execution.
+The orchestrator writes each task to `instructions/<STATION_ID>/` and reads the matching status from `status/<STATION_ID>/`. Task JSON contains `machine_id` and `station_id`; a Station validates both before execution.
 
-Each Station publishes `heartbeat/stations/<STATION_ID>.json` and `heartbeat/instruments/<INSTRUMENT_ID>.json`. Exactly one process per physical computer should publish `heartbeat/machines/<MACHINE_ID>.json`; set `PUBLISH_MACHINE_HEARTBEAT = False` in all other Station processes on that computer.
+Each Station publishes one heartbeat at `heartbeat/stations/<STATION_ID>.json`. It includes the Station process state and `instrument_state` (ready, busy, unavailable, fault, or offline). Exactly one process per physical computer should publish `heartbeat/machines/<MACHINE_ID>.json`; set `PUBLISH_MACHINE_HEARTBEAT = False` in all other Station processes on that computer.
 
 Multiple Stations may therefore run on one computer without sharing an inbox or overwriting each other's task status.
