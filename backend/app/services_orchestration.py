@@ -777,7 +777,20 @@ def resolve_output_conflict(db: Session, exp: Experiment, decision: str) -> Task
 
 
 def _task_station_id(task: Task) -> str:
-    return str(task.station_id or (task.machine.machine_id if task.machine else ""))
+    """Resolve stored Station identity, including pre-migration task records."""
+    if task.station_id:
+        return str(task.station_id)
+    machine_id = task.machine.machine_id if task.machine else ""
+    instrument_id = str(task.instrument_id or "")
+    for station_id, station in _station_dirs().items():
+        if not isinstance(station, dict):
+            continue
+        configured_machine = str(station.get("machine_id") or station_id)
+        instruments = station.get("instruments") or []
+        configured_ids = list(instruments.keys()) if isinstance(instruments, dict) else list(instruments)
+        if configured_machine == machine_id and instrument_id in {str(value) for value in configured_ids}:
+            return str(station_id)
+    return str(machine_id)
 
 
 def _status_file(task: Task) -> Path:
