@@ -88,11 +88,11 @@ def _add_progress_experiment(db, status="running"):
     experiment = Experiment(
         experiment_id="EXP_0009__RUN2",
         source_experiment_id="EXP_0009",
-        name="Cu-S test experiment",
+        name="Cu-Zn-S_SULF_t30m_P5mT_001",
         campaign_id=campaign.id,
         campaign_order=9,
         status=status,
-        data_path="data/EXP_0009__RUN2",
+        data_path="data/CMP_TEST__RUN2/Cu-Zn-S_SULF_t30m_P5mT_001",
         source_yaml=SOURCE_YAML,
         control_command="run",
         current_step_index=2,
@@ -136,7 +136,7 @@ def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp
                 name="Deposition (Sputtering)",
                 task_type="sputtering",
                 status="completed",
-                destination="data/EXP_0009__RUN2/EXP_0009__RUN2_sputtering",
+                destination="data/CMP_TEST__RUN2/Cu-Zn-S_SULF_t30m_P5mT_001/sputtering",
                 experiment_id=experiment.id,
                 completed_at=datetime(2026, 12, 25, 16, 30, tzinfo=timezone.utc),
             ),
@@ -146,7 +146,7 @@ def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp
                 name="Post-processing (Sulfurization)",
                 task_type="sulfurization",
                 status="completed",
-                destination="data/EXP_0009__RUN2/EXP_0009__RUN2_sulfurization",
+                destination="data/CMP_TEST__RUN2/Cu-Zn-S_SULF_t30m_P5mT_001/sulfurization",
                 experiment_id=experiment.id,
                 completed_at=datetime(2026, 12, 25, 16, 31, tzinfo=timezone.utc),
             ),
@@ -156,7 +156,7 @@ def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp
                 name="Hyperspectral characterization",
                 task_type="hyperspectral",
                 status="running",
-                destination="data/EXP_0009__RUN2/EXP_0009__RUN2_hyperspectral",
+                destination="data/CMP_TEST__RUN2/Cu-Zn-S_SULF_t30m_P5mT_001/hyperspectral",
                 experiment_id=experiment.id,
                 started_at=datetime(2026, 12, 25, 16, 31, tzinfo=timezone.utc),
             ),
@@ -168,11 +168,17 @@ def test_progress_yaml_preserves_setup_and_tracks_step_attempts(monkeypatch, tmp
         progress = saved["progress"]
 
         assert path.name == "experiment_progress.yaml"
-        # Every original setup field, including nested process setpoints and
-        # campaign-definition references, remains at the document root.
-        assert {key: value for key, value in saved.items() if key != "progress"} == yaml.safe_load(SOURCE_YAML)
+        # All setup fields remain at the document root, but the output ID
+        # comes from the descriptive experiment data folder, not exp001 or
+        # the internal hash-based database ID.
+        expected_setup = yaml.safe_load(SOURCE_YAML)
+        expected_setup["experiment_id"] = path.parent.name
+        assert {key: value for key, value in saved.items() if key != "progress"} == expected_setup
         assert saved["campaign_id"] == "CMP_TEST"
-        assert saved["experiment_id"] == "EXP_0009"
+        assert saved["experiment_id"] == "Cu-Zn-S_SULF_t30m_P5mT_001"
+        assert saved["experiment_id"] == path.parent.name
+        assert saved["experiment_id"] != "EXP_0009"
+        assert saved["experiment_id"] != experiment.experiment_id
         assert saved["campaign_definition"] == "../../campaign_master.yaml"
         assert saved["materials"]["elements"] == ["Cu", "Zn"]
         assert saved["materials"]["stoichiometry"] == {"Cu": 0.85, "Zn": 0.15}
@@ -224,7 +230,7 @@ def test_stopped_progress_marks_unfinished_steps(monkeypatch, tmp_path):
             name="Deposition (Sputtering)",
             task_type="sputtering",
             status="running",
-            destination="data/EXP_0009__RUN2/EXP_0009__RUN2_sputtering",
+            destination="data/CMP_TEST__RUN2/Cu-Zn-S_SULF_t30m_P5mT_001/sputtering",
             experiment_id=experiment.id,
             started_at=datetime(2026, 12, 25, 16, 31, tzinfo=timezone.utc),
         ))
@@ -265,7 +271,7 @@ def test_done_progress_records_boolean_completion_flags(monkeypatch, tmp_path):
                 name="Deposition (Sputtering)",
                 task_type="sputtering",
                 status="completed",
-                destination="data/EXP_0009__RUN2/EXP_0009__RUN2_sputtering",
+                destination="data/CMP_TEST__RUN2/Cu-Zn-S_SULF_t30m_P5mT_001/sputtering",
                 experiment_id=experiment.id,
                 started_at=datetime(2026, 12, 25, 16, 20, tzinfo=timezone.utc),
                 completed_at=deposition_done,
@@ -276,7 +282,7 @@ def test_done_progress_records_boolean_completion_flags(monkeypatch, tmp_path):
                 name="Post-processing (Sulfurization)",
                 task_type="sulfurization",
                 status="completed",
-                destination="data/EXP_0009__RUN2/EXP_0009__RUN2_sulfurization",
+                destination="data/CMP_TEST__RUN2/Cu-Zn-S_SULF_t30m_P5mT_001/sulfurization",
                 experiment_id=experiment.id,
                 started_at=datetime(2026, 12, 25, 16, 32, tzinfo=timezone.utc),
                 completed_at=datetime(2026, 12, 25, 16, 34, tzinfo=timezone.utc),
@@ -287,7 +293,7 @@ def test_done_progress_records_boolean_completion_flags(monkeypatch, tmp_path):
                 name="Hyperspectral characterization",
                 task_type="hyperspectral",
                 status="completed",
-                destination="data/EXP_0009__RUN2/EXP_0009__RUN2_hyperspectral",
+                destination="data/CMP_TEST__RUN2/Cu-Zn-S_SULF_t30m_P5mT_001/hyperspectral",
                 experiment_id=experiment.id,
                 started_at=datetime(2026, 12, 25, 16, 35, tzinfo=timezone.utc),
                 completed_at=hyperspectral_done,
@@ -343,7 +349,7 @@ def test_pending_station_task_is_not_marked_as_started(monkeypatch, tmp_path):
             name="Deposition (Sputtering)",
             task_type="sputtering",
             status="pending",
-            destination="data/EXP_0009__RUN2/EXP_0009__RUN2_sputtering",
+            destination="data/CMP_TEST__RUN2/Cu-Zn-S_SULF_t30m_P5mT_001/sputtering",
             experiment_id=experiment.id,
         ))
         db.flush()

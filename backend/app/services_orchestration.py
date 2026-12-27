@@ -402,6 +402,11 @@ def write_experiment_progress(db: Session, exp: Experiment) -> Path:
     source_doc, planned_steps = parse_experiment_yaml(exp.source_yaml or "")
     document = dict(source_doc)
 
+    # Progress files are user-facing data outputs. Use the descriptive
+    # experiment folder name (elements/process/parameters), not the short
+    # source template ID or the internal database execution ID.
+    document["experiment_id"] = data_root.name
+
     # areal_density is no longer part of the experiment schema. Do not carry
     # this legacy field forward from older campaign files.
     materials = document.get("materials")
