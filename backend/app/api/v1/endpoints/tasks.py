@@ -46,7 +46,6 @@ def list_tasks(db: Session = Depends(get_db)):
             'machine_id': t.machine.machine_id if t.machine else None,
             'station_id': _task_station_id(t),
             'machine_name': t.machine.name if t.machine else None,
-            'instrument_id': t.instrument_id,
             'destination': t.destination,
             'output_files': t.output_files,
             'error': t.error,
@@ -58,12 +57,12 @@ def list_tasks(db: Session = Depends(get_db)):
     ]
 
 
-def _heartbeat_payload(instrument_id: str) -> dict | None:
+def _heartbeat_payload(station_id: str) -> dict | None:
     path = (
         Path(SHARED_ROOT)
         / HEARTBEAT_DIRECTORY
-        / "instruments"
-        / f"{instrument_id}.json"
+        / "stations"
+        / f"{station_id}.json"
     )
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
@@ -134,26 +133,18 @@ def mark_task_failed(
             409,
             "This is an output-directory decision, not a stranded station task. Resolve the output conflict instead.",
         )
-    if not task.instrument_id:
+    if not task.station_id:
         raise HTTPException(
             409,
-            "The task has no instrument identity; inspect and resolve it manually.",
+            "The task has no Station identity; inspect and resolve it manually.",
         )
 
-    instrument = (
-        db.query(Instrument)
-        .filter_by(instrument_id=task.instrument_id)
-        .first()
-    )
-    if instrument is None:
-        raise HTTPException(409, "The task's instrument is not registered.")
-
-    heartbeat = _heartbeat_payload(task.instrument_id)
+    heartbeat = _heartbeat_payload(task.station_id)
     heartbeat_time = _parse_dt(
         (heartbeat or {}).get("updated_at")
         or (heartbeat or {}).get("timestamp")
         or (heartbeat or {}).get("last_seen")
-    ) or _parse_dt(instrument.last_heartbeat)
+    )
     heartbeat_fresh = bool(
         heartbeat_time
         and _heartbeat_is_fresh(heartbeat_time, utcnow(), HEARTBEAT_STALE_SECONDS)
@@ -178,7 +169,7 @@ def mark_task_failed(
     try:
         quarantined = _quarantine_unclaimed_instruction(task)
     except FileNotFoundError:
-        heartbeat = _heartbeat_payload(task.instrument_id)
+        heartbeat = _heartbeat_payload(task.station_id)
         if heartbeat and heartbeat.get("current_task_id") == task.task_id:
             raise HTTPException(
                 409,
@@ -193,7 +184,7 @@ def mark_task_failed(
     # Close the claim race: a station publishes current_task_id before its
     # atomic instruction rename. Re-read after quarantining the inbox file so
     # a claim that began just after the first heartbeat read cannot be missed.
-    latest_heartbeat = _heartbeat_payload(task.instrument_id)
+    latest_heartbeat = _heartbeat_payload(task.station_id)
     latest_heartbeat_time = _parse_dt(
         (latest_heartbeat or {}).get("updated_at")
         or (latest_heartbeat or {}).get("timestamp")
@@ -216,7 +207,7 @@ def mark_task_failed(
             )
 
     error_message = (
-        f"Manually marked failed after instrument inspection: {payload.note.strip()}"
+        f"Manually marked failed after Station/instrument inspection: {payload.note.strip()}"
     )
     try:
         updated = (
@@ -264,5 +255,5 @@ def mark_task_failed(
         "task_id": task.task_id,
         "status": task.status,
         "error": task.error,
-        "message": "Task marked failed. Its instrument reservation is now released.",
+        "message": "Task marked failed. Its Station reservation is now released.",
     }
