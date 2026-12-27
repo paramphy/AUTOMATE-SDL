@@ -19,6 +19,7 @@ from typing import Any
 
 # ---------------------------- Station configuration -------------------------
 MACHINE_ID = "DEMO-PC"
+STATION_ID = "PI_DEMO"
 INSTRUMENT_ID = "PI-DEMO"
 SHARED_FOLDER = Path(r"\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration")  # Shared root; override for a local demo.
 POLL_INTERVAL_S = 2.0
@@ -68,7 +69,7 @@ def instruction_targets_station(path: Path) -> bool:
     except (OSError, ValueError) as exc:
         logging.warning("Skipping unreadable instruction %s: %s", path.name, exc)
         return False
-    return task.get("machine_id") == MACHINE_ID and task.get("instrument_id") == INSTRUMENT_ID
+    return task.get("station_id") == STATION_ID and task.get("machine_id") == MACHINE_ID and task.get("instrument_id") == INSTRUMENT_ID
 
 
 def operator_confirmation(task: dict[str, Any]) -> tuple[str, str | None]:
@@ -163,13 +164,17 @@ def shutdown() -> None:
 
 # ------------------------------- Station loop -------------------------------
 def publish_status(task_id: str, status: str, **extra: Any) -> None:
-    payload = {"machine_id": MACHINE_ID, "instrument_id": INSTRUMENT_ID,
+    payload = {"machine_id": MACHINE_ID, "station_id": STATION_ID, "instrument_id": INSTRUMENT_ID,
                "task_id": task_id, "status": status, "updated_at": utc_now(), **extra}
-    atomic_write_json(SHARED_FOLDER / "status" / MACHINE_ID / f"{task_id}.json", payload)
+    atomic_write_json(SHARED_FOLDER / "status" / STATION_ID / f"{task_id}.json", payload)
 
 
 def _write_heartbeat_files(machine_state: str, instrument_state: str, message: str, current_task_id: str | None = None) -> None:
     timestamp = utc_now()
+    atomic_write_json(SHARED_FOLDER / "heartbeat" / "stations" / f"{STATION_ID}.json", {
+        "station_id": STATION_ID, "machine_id": MACHINE_ID, "instrument_id": INSTRUMENT_ID,
+        "hostname": socket.gethostname(), "state": machine_state,
+        "updated_at": utc_now(), "message": message, "current_task_id": current_task_id})
     atomic_write_json(SHARED_FOLDER / "heartbeat" / "machines" / f"{MACHINE_ID}.json", {
         "machine_id": MACHINE_ID, "hostname": socket.gethostname(), "state": machine_state,
         "updated_at": timestamp, "message": message,
@@ -225,6 +230,8 @@ def process_instruction(instruction_path: Path) -> None:
         missing = [key for key in required if not task.get(key)]
         if missing:
             raise ValueError(f"Missing required instruction field(s): {', '.join(missing)}")
+        if task.get("station_id") != STATION_ID:
+            raise ValueError(f"Instruction targets Station {task.get('station_id')}, not {STATION_ID}")
         if task.get("machine_id") != MACHINE_ID:
             raise ValueError(f"Instruction targets {task.get('machine_id')}, not {MACHINE_ID}")
         if task.get("instrument_id") != INSTRUMENT_ID:
@@ -266,7 +273,7 @@ def process_instruction(instruction_path: Path) -> None:
 
 def main() -> None:
     logging.basicConfig(level=LOG_LEVEL, format="%(asctime)s %(levelname)s %(message)s")
-    inbox = SHARED_FOLDER / "instructions" / MACHINE_ID
+    inbox = SHARED_FOLDER / "instructions" / STATION_ID
     inbox.mkdir(parents=True, exist_ok=True)
     initialise()
     heartbeat_stop = threading.Event()
