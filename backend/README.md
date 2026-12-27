@@ -38,7 +38,7 @@ The Station identity protocol adds `tasks.station_id`. Before starting the updat
 python -m alembic upgrade head
 ```
 
-This updates the existing database in place; do not delete or recreate the SQLite database. Back it up before upgrading.
+This updates the existing database in place; do not delete or recreate the SQLite database. Back it up before upgrading. The migration deliberately refuses to run while any task is non-terminal: finish active tasks and manually reconcile any stranded or uncertain physical operation before the protocol cutover. Keep the old shared-folder files; do not delete them during deployment.
 
 ## Campaign import
 
