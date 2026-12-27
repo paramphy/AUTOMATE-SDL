@@ -28,7 +28,7 @@ def serialize(e: Experiment, db: Session):
     tasks = db.query(Task).options(joinedload(Task.machine)).filter(Task.experiment_id == e.id).order_by(Task.id).all()
     try:
         _, planned = parse_experiment_yaml(e.source_yaml or "")
-        planned_steps = [{"step_id": s["step_id"], "name": s["name"], "operation": s["operation"], "machine_id": s["machine_id"]} for s in planned]
+        planned_steps = [{"step_id": s["step_id"], "name": s["name"], "operation": s["operation"], "machine_id": s["machine_id"], "station_id": s.get("station_id")} for s in planned]
     except Exception:
         planned_steps = []
     return {
@@ -42,7 +42,7 @@ def serialize(e: Experiment, db: Session):
         "tasks": [{
             "id": t.id, "task_id": t.task_id, "step_id": t.step_id, "name": t.name,
             "operation": t.operation or t.task_type, "status": t.status,
-            "machine_id": t.machine.machine_id if t.machine else None,
+            "machine_id": t.machine.machine_id if t.machine else None, "station_id": t.station_id,
             "machine_name": t.machine.name if t.machine else None, "instrument_id": t.instrument_id, "destination": t.destination,
             "output_files": t.output_files,
             "error": output_conflict_message(t) or t.error,
