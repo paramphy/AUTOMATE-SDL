@@ -848,39 +848,25 @@ def _apply_heartbeat(db: Session):
             machine.hostname = str(data['hostname'])
 
     for instrument in db.query(Instrument).all():
-        if not instrument.instrument_id:
-            continue
-        data = (
-            _read_json(hbroot / 'instruments' / f'{instrument.instrument_id}.json')
-            or _read_json(hbroot / f'{instrument.instrument_id}.json')
-            or instrument_map.get(instrument.instrument_id)
-        )
-        if not isinstance(data, dict) and instrument.machine:
-            station_data = (
-                _read_json(hbroot / 'machines' / f'{instrument.machine.machine_id}.json')
-                or _read_json(hbroot / f'{instrument.machine.machine_id}.json')
-            )
-            if station_data and isinstance(station_data.get('instruments'), dict):
-                data = station_data['instruments'].get(instrument.instrument_id)
-
-        if not isinstance(data, dict):
+        # Instrument records are keyed by Station ID; readiness comes from
+        # the Station heartbeat rather than a separate instrument heartbeat.
+        station_data = _read_json(hbroot / "stations" / f"{instrument.instrument_id}.json")
+        if not isinstance(station_data, dict):
             previous = _parse_dt(instrument.last_heartbeat)
             if previous:
                 instrument.is_alive = _heartbeat_is_fresh(previous, now, stale)
-                instrument.status = 'online' if instrument.is_alive else 'offline'
+                instrument.status = "online" if instrument.is_alive else "offline"
             continue
 
-        ts = _parse_dt(data.get('timestamp') or data.get('last_seen') or data.get('updated_at'))
-        alive = _heartbeat_state(data, instrument=True)
+        ts = _parse_dt(station_data.get("timestamp") or station_data.get("last_seen") or station_data.get("updated_at"))
+        instrument_data = dict(station_data)
+        instrument_data["state"] = station_data.get("instrument_state") or station_data.get("state")
+        alive = _heartbeat_state(instrument_data, instrument=True)
         fresh = _heartbeat_is_fresh(ts, now, stale)
         instrument.last_heartbeat = ts
         instrument.is_alive = bool(alive is True and fresh)
-        instrument.heartbeat_message = str(data.get('message') or '').strip() or None
-        state = str(data.get('state') or '').strip().lower()
-
-        # A fresh station heartbeat and an available instrument are separate
-        # facts. Preserve the station-reported health state instead of turning
-        # a live agent with an unavailable camera into an "offline" instrument.
+        instrument.heartbeat_message = str(station_data.get("message") or "").strip() or None
+        state = str(instrument_data.get("state") or "").strip().lower()
         instrument.status = _instrument_status(alive, state, fresh, ts is not None)
 
     # An instrument agent heartbeat also proves that its host process is alive.
