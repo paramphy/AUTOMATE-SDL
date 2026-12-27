@@ -133,6 +133,7 @@ def test_dispatch_recovery_quarantines_duplicate_unclaimed_instruction(monkeypat
             name="Task with duplicate files",
             status="dispatching",
             machine_id=machine.id,
+            station_id="THORCAM",
             instrument_id="THORCAM",
             experiment_id=experiment.id,
         )
@@ -376,13 +377,13 @@ characterization:
     ]
 
 
-def test_import_validation_rejects_a_technique_mapped_to_another_station_instrument(monkeypatch):
+def test_import_validation_rejects_an_unconfigured_station_route(monkeypatch):
     from app import services_orchestration as orchestration
 
     config = {
         "routes": {
             "sputtering": "DEPOSITION",
-            "demo_measurement": "DEMO_SIMULATOR",
+            "demo_measurement": "UNKNOWN_STATION",
         },
         "operations": {
             "sputtering": "sputtering",
@@ -410,7 +411,6 @@ characterization:
     enabled: true
 """
 
-    _, steps = orchestration.parse_experiment_yaml(source)
     with pytest.raises(ValueError, match="No configured Station route"):
         orchestration.parse_experiment_yaml(source)
 
