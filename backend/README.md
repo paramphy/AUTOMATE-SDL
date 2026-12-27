@@ -52,7 +52,7 @@ The frontend sends only the campaign folder ID. The backend resolves it beneath 
 ## Campaign execution
 
 - Start imports the queue and begins the first experiment.
-- Experiment tasks are issued sequentially through `instructions/<MACHINE_ID>/`.
+- Experiment tasks are issued sequentially through `instructions/<STATION_ID>/`. The physical machine ID and logical Station ID are separate; the Station ID owns the instruction and status folders.
 - A following experiment is started only after every step in the current experiment has completed.
 - A failed, blocked, or cancelled station task moves the campaign to `needs_attention`.
 - Retry sets a retry pointer for the failed step and creates a new task ID. The previous failed task and event remain in history.
