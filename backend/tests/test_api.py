@@ -594,16 +594,16 @@ def test_campaign_scheduler_pipelines_experiments_across_instruments(monkeypatch
 
     config = {
         "routes": {
-            "sputtering": "DEPOSITION-PC",
-            "raman": "RAMAN-PC",
+            "sputtering": "DEPOSITION",
+            "raman": "RAMAN",
         },
         "operations": {
             "sputtering": "sputtering",
             "raman": "raman",
         },
         "stations": {
-            "DEPOSITION-PC": {"instruments": ["SPUTTERING"]},
-            "RAMAN-PC": {"instruments": ["RAMAN"]},
+            "DEPOSITION": {"machine_id": "DEPOSITION-PC"},
+            "RAMAN": {"machine_id": "RAMAN-PC"},
         },
         "settings": {"demo_mode_enabled": False},
     }
@@ -797,9 +797,9 @@ def _write_campaign_import_fixture(
 
 def _campaign_import_test_config():
     return {
-        "routes": {"sputtering": "DEPOSITION-PC"},
+        "routes": {"sputtering": "DEPOSITION"},
         "operations": {"sputtering": "sputtering"},
-        "stations": {"DEPOSITION-PC": {"instruments": ["SPUTTERING"]}},
+        "stations": {"DEPOSITION": {"machine_id": "DEPOSITION-PC"}},
         "settings": {"demo_mode_enabled": False},
     }
 
