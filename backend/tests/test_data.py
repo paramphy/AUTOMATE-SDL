@@ -1,4 +1,6 @@
 import json
+
+import yaml
 from urllib.error import URLError
 
 from fastapi import HTTPException
@@ -151,6 +153,72 @@ def test_nomad_manifest_reader_discovers_nested_campaigns_and_standalone_experim
     ]["upload_state"] == "UPLOADED"
     assert records["EXP_LEGACY_FLAT"]["upload_state"] == "ERROR"
     assert not any("backup-run" in name for name in records)
+
+
+def test_nomad_manifest_reader_includes_deposition_workflow_output(
+    tmp_path, monkeypatch
+):
+    data_directory = _set_data_directory(tmp_path, monkeypatch)
+    campaign = data_directory / "Cu-S_SULF_20261227T090000Z"
+    experiment = campaign / "Cu-S_SULF_t30m_P5mT_001"
+    deposition = experiment / "deposition"
+    hyperspectral = experiment / "hyperspectral"
+    deposition.mkdir(parents=True)
+    hyperspectral.mkdir()
+    (deposition / "deposition_log.csv").write_text(
+        "time,temperature\n0,25\n", encoding="utf-8"
+    )
+    (deposition / "process_parameters.yaml").write_text(
+        "pressure_mTorr: 5.0\n", encoding="utf-8"
+    )
+    (hyperspectral / "cube.hdr").write_text("ENVI\n", encoding="utf-8")
+    _write_manifest(experiment, upload_status="CREATED", upload_id="upload-exp-1")
+
+    progress = {
+        "experiment_id": experiment.name,
+        "progress": {
+            "started": True,
+            "stopped": False,
+            "done": False,
+            "steps": [
+                {
+                    "step_id": "DEPOSITION",
+                    "name": "Deposition (Sputtering)",
+                    "started": True,
+                    "stopped": False,
+                    "done": True,
+                },
+                {
+                    "step_id": "HYPERSPECTRAL",
+                    "name": "Hyperspectral characterization",
+                    "started": False,
+                    "stopped": False,
+                    "done": False,
+                },
+            ],
+        },
+    }
+    (experiment / "experiment_progress.yaml").write_text(
+        yaml.safe_dump(progress, sort_keys=False), encoding="utf-8"
+    )
+
+    result = data_api.list_nomad_manifests()
+    record = result["experiments"][0]
+    outputs = {item["step_id"]: item for item in record["workflow_outputs"]}
+
+    assert outputs["DEPOSITION"] == {
+        "step_id": "DEPOSITION",
+        "name": "Deposition (Sputtering)",
+        "output_directory": "deposition",
+        "file_count": 2,
+        "started": True,
+        "stopped": False,
+        "done": True,
+    }
+    assert outputs["HYPERSPECTRAL"]["output_directory"] == "hyperspectral"
+    assert outputs["HYPERSPECTRAL"]["file_count"] == 1
+    # The experiment-level NOMAD status remains independent of workflow flags.
+    assert record["upload_state"] == "IN_PROGRESS"
 
 
 def test_nomad_manifest_reader_reports_invalid_json(tmp_path, monkeypatch):
