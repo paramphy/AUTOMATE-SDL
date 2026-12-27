@@ -54,7 +54,7 @@ The popup is mandatory for every task by default. **Problem** publishes `blocked
 4. Submit a capture task (adjust the path as needed):
 
    ```powershell
-   python examples/submit_task.py --shared Z:\SDL-SHARED --machine SULFURIZATION-PC --station THORCAM --operation camera.capture --experiment EXP_0001 --sample SAMPLE_001 --parameters '{"output_path":"data/EXP_0001/hyperspectral/thorcam_test.tif","exposure_ms":10,"gain":0,"binning":1}'
+   python examples/submit_task.py --shared Z:\SDL-SHARED --machine SULFURIZATION-PC --station THORCAM --operation camera.capture --experiment EXP_0001 --sample SAMPLE_001 --parameters '{"output_path":"data/EXP_0001/hyperspectral/thorcam_test.tif","exposure_ms":10,"gain":0}'
    ```
 
 The camera Station expects the wrapper interface previously discussed: `from thorcam_api import ThorCam`, context-manager use, `set_parameters(exposure_ms=..., gain=...)`, `capture()`, and `save(frame, path)`. I have not been able to inspect the currently installed `thorcam_api` source in this conversation, so verify these method signatures against the installed v0.1 package before connecting the camera. If they differ, only the `check_instrument()` and `execute()` hooks should need adjustment.
