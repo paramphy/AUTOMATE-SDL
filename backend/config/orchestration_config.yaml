@@ -43,14 +43,14 @@ stations:
     name: SEM-EDS Station
     machine_id: SEM-EDS-PC
     instruments: [SEM_EDS]
-  DEMO_MEASUREMENT:
-    name: Demo Measurement Station
+  DEMO_SIMULATOR:
+    name: Demo Simulator Station
     machine_id: DEMO-PC
-    instruments: [DEMO-INSTRUMENT]
-  DEMO_ANALYSIS:
-    name: Demo Analysis Station
+    instruments: [DEMO-INSTRUMENT, DEMO-INSTRUMENT-A, DEMO-INSTRUMENT-B]
+  PI_DEMO:
+    name: PI Demo Station
     machine_id: DEMO-PC
-    instruments: [DEMO-INSTRUMENT-A]
+    instruments: [PI-DEMO]
   THERMODYNAMIC_DATABASE_GENERATOR:
     name: Thermodynamic Database Generator Station
     machine_id: SIMULATION-PC
@@ -62,8 +62,8 @@ routes:
   sheet_resistance: SHEET_RESISTANCE
   sem_eds: SEM_EDS
   thorcam: THORCAM
-  demo_measurement: DEMO_MEASUREMENT
-  demo_analysis: DEMO_ANALYSIS
+  demo_measurement: DEMO_SIMULATOR
+  demo_analysis: DEMO_SIMULATOR
   thermodynamic_database_generation: THERMODYNAMIC_DATABASE_GENERATOR
 technique_instruments:
   sputtering: SPUTTERING
