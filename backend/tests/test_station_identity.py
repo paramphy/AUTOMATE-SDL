@@ -48,7 +48,7 @@ def test_two_stations_on_one_machine_have_independent_station_identities(monkeyp
         "SULFURIZATION-PC",
     ]
     # A Station ID is also the identity of its sole instrument.
-    assert [orchestration._resolve_step_instrument(step) for step in steps] == [
+    assert [orchestration._resolve_step_station(step) for step in steps] == [
         "SULFURIZATION",
         "THORCAM",
     ]
