@@ -35,8 +35,8 @@ def _resolve_step_instrument(step: dict[str, Any]) -> str | None:
     to instrument IDs. The mapped ID must still belong to the selected station.
     """
     cfg = load_config()
-    machine_id = str(step.get("machine_id") or "")
-    station = cfg.get("stations", {}).get(machine_id, {})
+    station_id = str(step.get("station_id") or "")
+    station = cfg.get("stations", {}).get(station_id, {})
     configured = station.get("instruments", []) if isinstance(station, dict) else []
     configured_ids = list(configured.keys()) if isinstance(configured, dict) else list(configured)
     configured_ids = [str(value) for value in configured_ids if str(value).strip()]
@@ -90,20 +90,21 @@ def _resolve_step_instrument(step: dict[str, Any]) -> str | None:
 ACTIVE_TASK_STATUSES = ('waiting_for_station', 'dispatch_pending', 'dispatching', 'pending', 'waiting_for_operator', 'running', 'blocked')
 
 
-def _station_is_ready(db: Session, machine_id: str, instrument_id: str | None) -> bool:
-    """Require fresh machine and instrument heartbeats before issuing a task."""
-    if not instrument_id:
+def _station_is_ready(db: Session, station_id: str, machine_id: str, instrument_id: str | None) -> bool:
+    """Require fresh Station, machine and instrument heartbeats."""
+    if not station_id or not instrument_id:
         return False
+    station_data = _read_json(SHARED_ROOT / HEARTBEAT_DIRECTORY / "stations" / f"{station_id}.json")
+    station_ts = _parse_dt((station_data or {}).get("updated_at") or (station_data or {}).get("timestamp"))
+    station_alive = bool(station_data and station_data.get("station_id") == station_id
+        and station_data.get("machine_id") == machine_id
+        and _heartbeat_state(station_data, instrument=False) is True
+        and _heartbeat_is_fresh(station_ts, utcnow(), int(HEARTBEAT_STALE_SECONDS)))
     machine = db.query(Machine).filter_by(machine_id=machine_id).first()
     instrument = db.query(Instrument).filter_by(instrument_id=instrument_id).first()
-    return bool(
-        machine
-        and machine.is_online is True
-        and instrument
-        and instrument.machine_id == machine.id
-        and instrument.is_alive is True
-        and instrument.status not in {"offline", "unavailable", "error", "fault", "unknown"}
-    )
+    return bool(station_alive and machine and machine.is_online is True and instrument
+        and instrument.machine_id == machine.id and instrument.is_alive is True
+        and instrument.status not in {"offline", "unavailable", "error", "fault", "unknown"})
 
 
 def _instrument_is_available(db: Session, instrument_id: str | None, machine_id: int) -> bool:
@@ -154,7 +155,8 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
         steps.append({
             'step_id': 'DEPOSITION',
             'name': f"Deposition ({method})",
-            'machine_id': machine,
+            'station_id': machine,
+            'machine_id': str(cfg.get('stations', {}).get(machine, {}).get('machine_id') or machine),
             'operation': operation,
             'parameters': params,
         })
@@ -173,7 +175,8 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
         steps.append({
             'step_id': 'POST_PROCESSING',
             'name': f"Post-processing ({method})",
-            'machine_id': machine,
+            'station_id': machine,
+            'machine_id': str(cfg.get('stations', {}).get(machine, {}).get('machine_id') or machine),
             'operation': operation,
             'parameters': {'materials': materials, 'post_processing': post},
         })
@@ -186,14 +189,16 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
         technique_occurrences[key] = technique_occurrences.get(key, 0) + 1
         occurrence = technique_occurrences[key]
         route_key = 'thorcam' if key == 'thorlabs_camera' else key
-        demo_machine_override = (
-            item.get('machine_id')
+        demo_station_override = (
+            (item.get('station_id') or item.get('machine_id'))
             if key.startswith('demo_') and cfg.get('settings', {}).get('demo_mode_enabled', False)
             else None
         )
-        machine=demo_machine_override or routes.get(route_key) or routes.get(key)
-        if not machine:
-            raise ValueError(f"No station route configured for characterization technique '{technique}'. Add it to routes in orchestration_config.yaml.")
+        station_id = demo_station_override or routes.get(route_key) or routes.get(key)
+        station_config = cfg.get("stations", {}).get(station_id, {}) if station_id else {}
+        if not station_id or not isinstance(station_config, dict):
+            raise ValueError(f"No configured Station route for characterization technique '{technique}'. Add its STATION_ID to routes and stations in orchestration_config.yaml.")
+        machine = str(station_config.get("machine_id") or station_id)
         params={k:v for k,v in item.items() if k not in ('technique','enabled', 'machine_id', 'experiment_name', 'experiment_type', 'sample_id', 'operator_instructions', 'instrument_id')}
         if key in ('thorcam', 'thorlabs_camera'):
             # ThorCam captures RGB images; its station consumes exposure_ms and gain.
@@ -225,6 +230,7 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
         steps.append({
             'step_id':step_id,
             'name':step_name,
+            'station_id':station_id,
             'machine_id':machine,
             'instrument_id':item.get('instrument_id'),
             'experiment_type':experiment_type,
@@ -512,9 +518,11 @@ def _instruction_payload(exp: Experiment, task: Task) -> dict:
     if str(task.operation or "").lower() != "camera.capture":
         parameters.setdefault("output_path", task.destination)
     machine_id = task.machine.machine_id if task.machine else step["machine_id"]
+    station_id = task.station_id or step.get("station_id") or machine_id
     return {
-        "protocol_version": "1.0",
+        "protocol_version": "1.1",
         "task_id": task.task_id,
+        "station_id": station_id,
         "machine_id": machine_id,
         "instrument_id": task.instrument_id,
         "experiment_name": str(step.get("experiment_name") or experiment_type),
@@ -768,13 +776,16 @@ def resolve_output_conflict(db: Session, exp: Experiment, decision: str) -> Task
     return task
 
 
+def _task_station_id(task: Task) -> str:
+    return str(task.station_id or (task.machine.machine_id if task.machine else ""))
+
+
 def _status_file(task: Task) -> Path:
-    cfg=load_config(); status_dir=STATUS_DIRECTORY
-    return SHARED_ROOT / status_dir / str(task.machine.machine_id if task.machine else '') / f'{task.task_id}.json'
+    return SHARED_ROOT / STATUS_DIRECTORY / _task_station_id(task) / f"{task.task_id}.json"
+
 
 def _instruction_file(task: Task) -> Path:
-    cfg=load_config(); instruction_dir=INSTRUCTION_DIRECTORY
-    return SHARED_ROOT / instruction_dir / str(task.machine.machine_id if task.machine else '') / f'{task.task_id}.json'
+    return SHARED_ROOT / INSTRUCTION_DIRECTORY / _task_station_id(task) / f"{task.task_id}.json"
 
 def _read_json(path: Path):
     try: return json.loads(path.read_text(encoding='utf-8'))
@@ -842,15 +853,18 @@ def _sync_station_registry(db: Session) -> None:
     only report liveness; they do not implicitly register arbitrary unknown IDs.
     """
     stations = _station_dirs()
-    for machine_id, station in stations.items():
+    for station_id, station in stations.items():
         if not isinstance(station, dict):
             continue
-        machine_id = str(machine_id).strip()
+        station_id = str(station_id).strip()
+        if not station_id:
+            continue
+        machine_id = str(station.get("machine_id") or station_id).strip()
         if not machine_id:
             continue
 
         machine = db.query(Machine).filter_by(machine_id=machine_id).first()
-        machine_name = str(station.get('name') or machine_id.replace('-', ' ').title())
+        machine_name = str(station.get('machine_name') or machine_id.replace('-', ' ').title())
         if machine is None:
             machine = Machine(
                 machine_id=machine_id,
@@ -993,6 +1007,7 @@ def _sync_task_status(db: Session, task: Task):
     path=_status_file(task); data=_read_json(path)
     if not data or data.get('task_id') != task.task_id: return False
     if data.get('machine_id') and task.machine and data['machine_id'] != task.machine.machine_id: return False
+    if data.get('station_id') and data['station_id'] != _task_station_id(task): return False
     # Stations currently publish task lifecycle under "status"; accept both
     # "state" (legacy/future protocol) and "status" to keep the file contract compatible.
     state=str(data.get('state') or data.get('status') or '').strip().lower()
@@ -1062,11 +1077,15 @@ def _create_next_task(db: Session, exp: Experiment):
         return
 
     step = steps[next_index]
-    machine = db.query(Machine).filter_by(machine_id=step["machine_id"]).first()
+    station_id = str(step.get("station_id") or "")
+    machine_id = str(step.get("machine_id") or "")
+    if not station_id:
+        raise ValueError(f"Workflow step {step['step_id']} has no station_id.")
+    machine = db.query(Machine).filter_by(machine_id=machine_id).first()
     if not machine:
         machine = Machine(
-            machine_id=step["machine_id"],
-            name=step["machine_id"].replace("-", " ").title(),
+            machine_id=machine_id,
+            name=machine_id.replace("-", " ").title(),
             status="unknown",
         )
         db.add(machine)
@@ -1107,7 +1126,7 @@ def _create_next_task(db: Session, exp: Experiment):
             # Fail closed when the shared folder cannot be inspected.
             output_exists = True
 
-    station_ready = _station_is_ready(db, step["machine_id"], instrument_id)
+    station_ready = _station_is_ready(db, station_id, machine_id, instrument_id)
     task = Task(
         task_id=task_id,
         step_id=step["step_id"],
@@ -1122,6 +1141,7 @@ def _create_next_task(db: Session, exp: Experiment):
         ),
         error=f"{OUTPUT_CONFLICT_PREFIX}{destination_path}" if output_exists else None,
         machine_id=machine.id,
+        station_id=station_id,
         instrument_id=instrument_id,
         experiment_id=exp.id,
     )
