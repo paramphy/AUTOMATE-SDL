@@ -294,7 +294,7 @@ export function DataPage() {
                             </tbody>
                           </table>
                         </div>
-                        {record.workflow_outputs?.length > 0 && (
+                        {record.workflow_outputs.length > 0 && (
                           <details className="workspace-measurement-details workspace-workflow-details">
                             <summary>{record.workflow_outputs.length} workflow outputs, including deposition</summary>
                             <div className="workspace-table-wrap">
