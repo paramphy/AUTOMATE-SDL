@@ -770,73 +770,51 @@ def _instrument_status(alive: bool | None, state: str, fresh: bool, has_timestam
 
 
 def _sync_station_registry(db: Session) -> None:
-    """Synchronise configured stations/instruments into SQLite without deleting records.
+    """Synchronise one instrument record per configured Station.
 
-    orchestration_config.yaml is the registration source of truth. Heartbeat files
-    only report liveness; they do not implicitly register arbitrary unknown IDs.
+    The legacy Instrument table remains available to existing Control Center
+    views, but its key is the Station ID. It is not a separate protocol identity.
     """
-    stations = _station_dirs()
-    for station_id, station in stations.items():
+    for station_id, station in _station_dirs().items():
         if not isinstance(station, dict):
             continue
         station_id = str(station_id).strip()
-        if not station_id:
-            continue
         machine_id = str(station.get("machine_id") or station_id).strip()
-        if not machine_id:
+        if not station_id or not machine_id:
             continue
 
         machine = db.query(Machine).filter_by(machine_id=machine_id).first()
-        machine_name = str(station.get('machine_name') or machine_id.replace('-', ' ').title())
+        machine_name = str(station.get("machine_name") or machine_id.replace("-", " ").title())
         if machine is None:
             machine = Machine(
-                machine_id=machine_id,
-                name=machine_name,
-                description='SDL instrument station',
-                location='Laboratory',
-                status='unknown',
-                is_online=None,
+                machine_id=machine_id, name=machine_name,
+                description="SDL Station host", location="Laboratory",
+                status="unknown", is_online=None,
             )
             db.add(machine)
             db.flush()
         else:
             machine.name = machine_name
 
-        configured_instruments = station.get('instruments') or []
-        if isinstance(configured_instruments, dict):
-            instrument_items = list(configured_instruments.items())
+        instrument = db.query(Instrument).filter_by(instrument_id=station_id).first()
+        instrument_name = str(
+            station.get("instrument_name")
+            or station.get("name")
+            or station_id.replace("_", " ").replace("-", " ").title()
+        )
+        if instrument is None:
+            db.add(Instrument(
+                instrument_id=station_id,
+                name=instrument_name,
+                instrument_type=station.get("instrument_type"),
+                status="unknown",
+                machine_id=machine.id,
+            ))
         else:
-            instrument_items = [(item, {}) for item in configured_instruments]
-
-        for item in instrument_items:
-            if isinstance(item, tuple) and len(item) == 2:
-                instrument_id, details = item
-            else:
-                instrument_id, details = item, {}
-            if not isinstance(instrument_id, str):
-                continue
-            instrument_id = instrument_id.strip()
-            if not instrument_id:
-                continue
-            details = details if isinstance(details, dict) else {}
-            instrument = db.query(Instrument).filter_by(instrument_id=instrument_id).first()
-            instrument_name = str(
-                details.get('name') or instrument_id.replace('_', ' ').replace('-', ' ').title()
-            )
-            if instrument is None:
-                instrument = Instrument(
-                    instrument_id=instrument_id,
-                    name=instrument_name,
-                    instrument_type=details.get('instrument_type') or details.get('type'),
-                    status='unknown',
-                    machine_id=machine.id,
-                )
-                db.add(instrument)
-            else:
-                instrument.name = instrument_name
-                if details.get('instrument_type') or details.get('type'):
-                    instrument.instrument_type = details.get('instrument_type') or details.get('type')
-                instrument.machine_id = machine.id
+            instrument.name = instrument_name
+            instrument.machine_id = machine.id
+            if station.get("instrument_type"):
+                instrument.instrument_type = station.get("instrument_type')
 
 
 def _apply_heartbeat(db: Session):
