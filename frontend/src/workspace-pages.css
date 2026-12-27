@@ -81,6 +81,7 @@
 .workspace-manifest-error{max-width:240px;color:#b84d47!important;overflow-wrap:anywhere}
 .workspace-measurement-details summary{color:#52647b;font-size:9px;cursor:pointer;white-space:nowrap}
 .workspace-measurement-details[open] summary{margin-bottom:8px}
+.workspace-workflow-details{margin-top:9px;padding-top:8px;border-top:1px solid #e8edf3}
 .workspace-measurement-table{min-width:720px;background:#fbfcfe}
 .workspace-measurement-table td{font-size:9px}
 .workspace-measurement-table code{font-size:8px;overflow-wrap:anywhere}
