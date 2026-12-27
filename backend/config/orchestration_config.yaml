@@ -26,36 +26,47 @@ stations:
   DEPOSITION:
     name: Deposition Station
     machine_id: DEPOSITION-PC
+    legacy_instrument_id: SPUTTERING
   SULFURIZATION:
     name: Sulfurization Station
     machine_id: SULFURIZATION-PC
+    legacy_instrument_id: SULFURIZATION
   THORCAM:
     name: ThorCam Station
     machine_id: SULFURIZATION-PC
+    legacy_instrument_id: THORCAM
   HYPERSPECTRAL:
     name: Hyperspectral Station
     machine_id: HYPERSPECTRAL-PC
+    legacy_instrument_id: HYPERSPECTRAL
   SHEET_RESISTANCE:
     name: Sheet Resistance Station
     machine_id: SHEET-RESISTANCE-PC
+    legacy_instrument_id: SHEET_RESISTANCE
   SEM_EDS:
     name: SEM-EDS Station
     machine_id: SEM-EDS-PC
+    legacy_instrument_id: SEM_EDS
   DEMO_SIMULATOR:
     name: Demo Simulator Station
     machine_id: DEMO-PC
+    legacy_instrument_id: DEMO-INSTRUMENT
   DEMO_SIMULATOR_A:
     name: Demo Simulator A Station
     machine_id: DEMO-PC
+    legacy_instrument_id: DEMO-INSTRUMENT-A
   DEMO_SIMULATOR_B:
     name: Demo Simulator B Station
     machine_id: DEMO-PC
+    legacy_instrument_id: DEMO-INSTRUMENT-B
   PI_DEMO:
     name: PI Demo Station
     machine_id: DEMO-PC
+    legacy_instrument_id: PI-DEMO
   THERMODYNAMIC_DATABASE_GENERATOR:
     name: Thermodynamic Database Generator Station
     machine_id: SIMULATION-PC
+    legacy_instrument_id: THERMODYNAMIC_DATABASE_GENERATOR
 
 routes:
   sputtering: DEPOSITION
