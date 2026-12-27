@@ -942,7 +942,6 @@ def _create_next_task(db: Session, exp: Experiment):
                 db,
                 _task_station_id(waiting_task),
                 waiting_task.machine.machine_id if waiting_task.machine else "",
-                waiting_task.instrument_id,
             )
         ):
             waiting_task.status = "dispatch_pending"
@@ -1069,10 +1068,18 @@ def _refresh_demo_heartbeats():
             "state": "online",
         },
     )
-    for instrument_id in ('DEMO-INSTRUMENT', 'DEMO-INSTRUMENT-A', 'DEMO-INSTRUMENT-B'):
+    for station_id in ("DEMO_SIMULATOR", "DEMO_SIMULATOR_A", "DEMO_SIMULATOR_B"):
         _atomic_json(
-            hb/'instruments'/f'{instrument_id}.json',
-            {'timestamp': now, 'alive': True},
+            hb / "stations" / f"{station_id}.json",
+            {
+                "station_id": station_id,
+                "machine_id": "DEMO-PC",
+                "timestamp": now,
+                "alive": True,
+                "state": "online",
+                "instrument_state": "ready",
+                "current_task_id": None,
+            },
         )
 
 def _select_campaign_current(campaign: Campaign, ordered: list[Experiment]):
