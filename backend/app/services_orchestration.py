@@ -27,7 +27,7 @@ def _normal(s: str) -> str:
     return ''.join(c.lower() if c.isalnum() else '_' for c in s).strip('_')
 
 
-def _resolve_step_instrument(step: dict[str, Any]) -> str | None:
+def _resolve_step_station(step: dict[str, Any]) -> str | None:
     """Return the Station identity, which also identifies its sole instrument."""
     station_id = str(step.get("station_id") or "").strip()
     return station_id if station_id in _station_dirs() else None
@@ -183,7 +183,7 @@ def parse_experiment_yaml(text: str):
     return doc, steps
 
 
-def validate_step_instruments(steps: list[dict[str, Any]]) -> None:
+def validate_step_stations(steps: list[dict[str, Any]]) -> None:
     """Reject workflows containing steps that cannot target a registered instrument.
 
     Call this at import boundaries. Other internal consumers, such as progress
@@ -191,7 +191,7 @@ def validate_step_instruments(steps: list[dict[str, Any]]) -> None:
     requiring a live station registry.
     """
     for step in steps:
-        if not _resolve_step_instrument(step):
+        if not _resolve_step_station(step):
             raise ValueError(
                 f"No configured Station matches workflow step '{step['step_id']}' "
                 f"(Station: '{step.get('station_id')}'). Check routes and stations in orchestration_config.yaml."
@@ -986,7 +986,7 @@ def _create_next_task(db: Session, exp: Experiment):
     destination_path = _destination_path(destination)
     task_id = f"task-{exp.experiment_id}-{next_index + 1:03d}-{uuid.uuid4().hex[:8]}"
 
-    if not _resolve_step_instrument(step):
+    if not _resolve_step_station(step):
         raise ValueError(f"No configured Station matches workflow step '{step['step_id']}'.")
 
     # A Station owns one instrument; reserve the Station for this task.
