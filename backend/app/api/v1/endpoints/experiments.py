@@ -43,7 +43,7 @@ def serialize(e: Experiment, db: Session):
             "id": t.id, "task_id": t.task_id, "step_id": t.step_id, "name": t.name,
             "operation": t.operation or t.task_type, "status": t.status,
             "machine_id": t.machine.machine_id if t.machine else None, "station_id": t.station_id,
-            "machine_name": t.machine.name if t.machine else None, "instrument_id": t.instrument_id, "destination": t.destination,
+            "machine_name": t.machine.name if t.machine else None, "destination": t.destination,
             "output_files": t.output_files,
             "error": output_conflict_message(t) or t.error,
             "output_conflict": is_output_conflict_task(t),
