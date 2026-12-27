@@ -74,7 +74,7 @@ technique_instruments:
   thorcam: THORCAM
   thorlabs_camera: THORCAM
   demo_measurement: DEMO-INSTRUMENT
-  demo_analysis: DEMO-INSTRUMENT-A
+  demo_analysis: DEMO-INSTRUMENT
   thermodynamic_database_generation: THERMODYNAMIC_DATABASE_GENERATOR
 operations:
   sputtering: sputtering
