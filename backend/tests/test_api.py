@@ -258,6 +258,7 @@ def _add_reservation_test_task(db, machine_id, instrument_id, status, task_id):
         name=task_id,
         status=status,
         machine_id=machine_id,
+        station_id=instrument_id,
         instrument_id=instrument_id,
     )
     db.add(task)
@@ -266,50 +267,50 @@ def _add_reservation_test_task(db, machine_id, instrument_id, status, task_id):
 
 
 def test_active_task_reserves_same_instrument_across_experiments():
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
 
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db)
         _add_reservation_test_task(db, machine.id, "RAMAN", "running", "task-exp-1-raman")
 
-        assert not _instrument_is_available(db, "RAMAN", machine.id)
+        assert not _station_is_available(db, "RAMAN", machine.id)
     finally:
         db.close()
         engine.dispose()
 
 
 def test_different_instrument_on_same_machine_remains_available():
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
 
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db, "SULFURIZATION-PC")
         _add_reservation_test_task(db, machine.id, "SULFURIZATION", "running", "task-sulfurization")
 
-        assert _instrument_is_available(db, "THORCAM", machine.id)
+        assert _station_is_available(db, "THORCAM", machine.id)
     finally:
         db.close()
         engine.dispose()
 
 
 def test_legacy_active_task_without_instrument_id_reserves_its_machine():
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
 
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db, "SULFURIZATION-PC")
         _add_reservation_test_task(db, machine.id, None, "running", "legacy-task")
 
-        assert not _instrument_is_available(db, "THORCAM", machine.id)
-        assert not _instrument_is_available(db, None, machine.id)
+        assert not _station_is_available(db, "THORCAM", machine.id)
+        assert not _station_is_available(db, None, machine.id)
     finally:
         db.close()
         engine.dispose()
 
 
 def test_active_task_on_another_machine_still_reserves_the_same_instrument():
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
 
     engine, db = _reservation_test_session()
     try:
@@ -317,14 +318,14 @@ def test_active_task_on_another_machine_still_reserves_the_same_instrument():
         second_machine = _add_reservation_test_machine(db, "OTHER-PC")
         _add_reservation_test_task(db, first_machine.id, "RAMAN", "running", "task-raman")
 
-        assert not _instrument_is_available(db, "raman", second_machine.id)
+        assert not _station_is_available(db, "raman", second_machine.id)
     finally:
         db.close()
         engine.dispose()
 
 
 def test_terminal_task_states_release_instrument_reservation():
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
     from app.models import Task
 
     engine, db = _reservation_test_session()
@@ -333,14 +334,14 @@ def test_terminal_task_states_release_instrument_reservation():
         for status in ("completed", "failed", "cancelled"):
             db.query(Task).delete()
             _add_reservation_test_task(db, machine.id, "RAMAN", status, f"task-{status}")
-            assert _instrument_is_available(db, "RAMAN", machine.id)
+            assert _station_is_available(db, "RAMAN", machine.id)
     finally:
         db.close()
         engine.dispose()
 
 
 def test_pending_and_blocked_tasks_also_reserve_instrument():
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
     from app.models import Task
 
     engine, db = _reservation_test_session()
@@ -349,21 +350,21 @@ def test_pending_and_blocked_tasks_also_reserve_instrument():
         for status in ("waiting_for_station", "dispatch_pending", "dispatching", "pending", "waiting_for_operator", "running", "blocked"):
             db.query(Task).delete()
             _add_reservation_test_task(db, machine.id, "RAMAN", status, f"task-{status}")
-            assert not _instrument_is_available(db, "RAMAN", machine.id)
+            assert not _station_is_available(db, "RAMAN", machine.id)
     finally:
         db.close()
         engine.dispose()
 
 
 def test_unresolved_instrument_reserves_machine_while_task_is_active():
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
 
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db)
         _add_reservation_test_task(db, machine.id, "RAMAN", "running", "task-known-instrument")
 
-        assert not _instrument_is_available(db, None, machine.id)
+        assert not _station_is_available(db, None, machine.id)
     finally:
         db.close()
         engine.dispose()
@@ -372,14 +373,14 @@ def test_unresolved_instrument_reserves_machine_while_task_is_active():
 
 def test_unidentified_legacy_task_without_machine_id_fails_closed():
     from app.models import Task
-    from app.services_orchestration import _instrument_is_available
+    from app.services_orchestration import _station_is_available
 
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db)
         _add_reservation_test_task(db, None, None, "running", "legacy-unmapped-task")
 
-        assert not _instrument_is_available(db, "RAMAN", machine.id)
+        assert not _station_is_available(db, "RAMAN", machine.id)
     finally:
         db.close()
         engine.dispose()
@@ -613,7 +614,7 @@ def test_campaign_scheduler_pipelines_experiments_across_instruments(monkeypatch
     monkeypatch.setattr(
         orchestration,
         "_station_is_ready",
-        lambda db, station_id, machine_id, instrument_id: True,
+        lambda db, station_id, machine_id: True,
     )
     monkeypatch.setattr(orchestration, "SessionLocal", lambda: db)
     published = []
@@ -659,7 +660,7 @@ characterization:
             for index in (1, 2)
         ]
         db.add_all(experiments)
-        # This scheduling test exercises instrument contention with live stations.
+        # This scheduling test exercises Station contention with live Stations.
         for machine_id, instrument_id in (
             ("DEPOSITION-PC", "SPUTTERING"),
             ("RAMAN-PC", "RAMAN"),
@@ -902,7 +903,7 @@ def test_import_descriptive_campaign_and_experiment_paths_without_changing_runti
         orchestration, "load_config", lambda: _campaign_import_test_config()
     )
     # This test covers imported IDs and output naming, not heartbeat gating.
-    monkeypatch.setattr(orchestration, "_station_is_ready", lambda db, station_id, machine_id, instrument_id: True)
+    monkeypatch.setattr(orchestration, "_station_is_ready", lambda db, station_id, machine_id: True)
 
     published = []
     monkeypatch.setattr(
@@ -1219,7 +1220,7 @@ def test_existing_output_blocks_instruction_until_operator_replaces_it(monkeypat
         assert experiment.status == "needs_attention"
         assert experiment.current_step_index == 1
         assert published == []
-        assert not orchestration._instrument_is_available(db, "SPUTTERING", task.machine_id)
+        assert not orchestration._station_is_available(db, "SPUTTERING", task.machine_id)
 
         orchestration.resolve_output_conflict(db, experiment, "replace")
 
@@ -1268,7 +1269,7 @@ def test_existing_output_stop_leaves_files_and_does_not_issue_instruction(monkey
         assert experiment.retry_step_index == 0
         assert previous_file.read_text(encoding="utf-8") == "keep this previous result"
         assert published == []
-        assert orchestration._instrument_is_available(db, "SPUTTERING", task.machine_id)
+        assert orchestration._station_is_available(db, "SPUTTERING", task.machine_id)
     finally:
         db.close()
         engine.dispose()
@@ -1304,7 +1305,7 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
         orchestration, "load_config", lambda: _campaign_import_test_config()
     )
     # This test covers rerun data-root policy, not heartbeat gating.
-    monkeypatch.setattr(orchestration, "_station_is_ready", lambda db, station_id, machine_id, instrument_id: True)
+    monkeypatch.setattr(orchestration, "_station_is_ready", lambda db, station_id, machine_id: True)
 
     published = []
     monkeypatch.setattr(
@@ -1601,15 +1602,15 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
         campaign_id = created["campaign_id"]
         campaign_api.start_campaign(campaign_id, db)
 
-        # Two different virtual instruments allow the first two experiments
+        # Two distinct demo Stations allow the first two experiments
         # to receive tasks in the same scheduler tick; experiment 3 contends
-        # for instrument A and must wait.
+        # for Station A and must wait.
         orchestration.orchestration_tick()
         tasks = db.query(Task).order_by(Task.id).all()
         assert len(tasks) == 2
         assert {task.instrument_id for task in tasks} == {
-            "DEMO-INSTRUMENT-A",
-            "DEMO-INSTRUMENT-B",
+            "DEMO_SIMULATOR_A",
+            "DEMO_SIMULATOR_B",
         }
         assert all(task.status == "pending" for task in tasks)
 
@@ -1624,13 +1625,13 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
         )
         assert len(running_tasks) == 2
 
-        # Completing experiment 1 frees instrument A. The waiting third
+        # Completing experiment 1 frees Station A. The waiting third
         # experiment receives A while experiment 2 continues to hold B.
         first_task = next(
-            task for task in running_tasks if task.instrument_id == "DEMO-INSTRUMENT-A"
+            task for task in running_tasks if task.instrument_id == "DEMO_SIMULATOR_A"
         )
         second_task = next(
-            task for task in running_tasks if task.instrument_id == "DEMO-INSTRUMENT-B"
+            task for task in running_tasks if task.instrument_id == "DEMO_SIMULATOR_B"
         )
         first_experiment_id = first_task.experiment_id
         demo_api.complete_demo_task(first_task.task_id, db)
@@ -1649,8 +1650,8 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
         tasks = db.query(Task).order_by(Task.id).all()
         third_experiment = experiments[2]
         demo_machine = db.query(Machine).filter_by(machine_id="DEMO-PC").one()
-        instrument_available = orchestration._instrument_is_available(
-            db, "DEMO-INSTRUMENT-A", demo_machine.id
+        station_available = orchestration._station_is_available(
+            db, "DEMO_SIMULATOR_A", demo_machine.id
         )
 
         assert campaign.status == "running", (
@@ -1661,8 +1662,8 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
         assert third_experiment.status == "running", (
             f"Waiting experiment status is {third_experiment.status}"
         )
-        assert not instrument_available, (
-            "The waiting experiment should reserve instrument A immediately after hand-off."
+        assert not station_available, (
+            "The waiting experiment should reserve Station A immediately after hand-off."
         )
         assert len(tasks) == 3
         third_task = tasks[-1]
@@ -1670,7 +1671,7 @@ def test_parallel_demo_campaign_runs_two_tasks_and_releases_instrument_to_waitin
         assert experiments[0].status == "completed"
         assert second_task.status == "running"
         assert third_task.experiment_id == experiments[2].id
-        assert third_task.instrument_id == "DEMO-INSTRUMENT-A"
+        assert third_task.instrument_id == "DEMO_SIMULATOR_A"
         assert third_task.status == "pending"
 
         # The new task can start while experiment 2 remains active on B.
