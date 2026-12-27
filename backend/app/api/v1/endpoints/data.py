@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 from time import perf_counter
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -93,27 +94,88 @@ def _upload_state(record: dict[str, Any]) -> tuple[str, list[str]]:
     return "NOT_STARTED", []
 
 
-@router.get("/nomad-manifests")
-def list_nomad_manifests() -> dict[str, Any]:
-    """Read experiment_manifest.json from each direct experiment folder."""
-    data_directory = SHARED_ROOT / OUTPUT_DIRECTORY
+def _is_backup_directory(directory: Path) -> bool:
+    return ".backup-run" in directory.name.casefold()
 
+
+def _output_subdirectories(directory: Path) -> list[Path]:
+    """List real output directories while ignoring preserved campaign backups."""
     try:
-        experiment_directories = sorted(
-            (path for path in data_directory.iterdir() if path.is_dir()),
+        return sorted(
+            (
+                path
+                for path in directory.iterdir()
+                if path.is_dir()
+                and not path.is_symlink()
+                and not _is_backup_directory(path)
+            ),
             key=lambda path: path.name.casefold(),
         )
     except OSError as error:
         raise HTTPException(
             status_code=503,
-            detail=f"Cannot read experiment data directory {data_directory}: {error}",
+            detail=f"Cannot read experiment data directory {directory}: {error}",
         ) from error
+
+
+def _discover_output_folders(
+    data_directory: Path,
+) -> tuple[list[Path], list[Path]]:
+    """Return campaign roots and experiment roots for current and legacy layouts.
+
+    Current layout:
+        data/<campaign>/<experiment>/
+        data/standalone/<experiment>/
+
+    Older flat experiment roots are still included so existing data remains
+    visible while users transition to the nested folder structure.
+    """
+    campaign_directories = []
+    experiment_directories = []
+
+    for directory in _output_subdirectories(data_directory):
+        if directory.name.casefold() == "standalone":
+            experiment_directories.extend(_output_subdirectories(directory))
+            continue
+
+        technique_directories = _output_subdirectories(directory)
+        is_legacy_experiment = (
+            (directory / MANIFEST_NAME).is_file()
+            or (directory / "experiment_progress.yaml").is_file()
+            or (
+                bool(technique_directories)
+                and all(
+                    child.name.casefold().startswith(
+                        f"{directory.name}_".casefold()
+                    )
+                    for child in technique_directories
+                )
+            )
+        )
+        if is_legacy_experiment or not technique_directories:
+            experiment_directories.append(directory)
+            continue
+
+        campaign_directories.append(directory)
+        experiment_directories.extend(technique_directories)
+
+    return campaign_directories, experiment_directories
+
+
+@router.get("/nomad-manifests")
+def list_nomad_manifests() -> dict[str, Any]:
+    """Read experiment manifests from nested campaign and standalone folders."""
+    data_directory = SHARED_ROOT / OUTPUT_DIRECTORY
+
+    campaign_directories, experiment_directories = _discover_output_folders(
+        data_directory
+    )
 
     experiments = []
     for directory in experiment_directories:
         manifest_path = directory / MANIFEST_NAME
         record: dict[str, Any] = {
-            "folder_name": directory.name,
+            "folder_name": directory.relative_to(data_directory).as_posix(),
             "experiment_id": directory.name,
             "manifest_status": "missing",
             "manifest": None,
@@ -150,6 +212,7 @@ def list_nomad_manifests() -> dict[str, Any]:
     return {
         "data_directory": str(data_directory),
         "summary": {
+            "campaigns": len(campaign_directories),
             "total": len(experiments),
             "uploaded": sum(item["upload_state"] == "UPLOADED" for item in experiments),
             "in_progress": sum(item["upload_state"] == "IN_PROGRESS" for item in experiments),

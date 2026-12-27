@@ -235,6 +235,7 @@ export function DataPage() {
 
       {summary && (
         <div className="workspace-data-stats">
+          <div className="workspace-data-stat"><span>Campaigns</span><strong>{summary.campaigns}</strong></div>
           <div className="workspace-data-stat"><span>Experiments</span><strong>{summary.total}</strong></div>
           <div className="workspace-data-stat"><span>Uploaded</span><strong>{summary.uploaded}</strong></div>
           <div className="workspace-data-stat"><span>In progress</span><strong>{summary.in_progress}</strong><small>{summary.upload_ids_in_progress} active upload IDs</small></div>
