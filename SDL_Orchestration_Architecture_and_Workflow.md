@@ -102,9 +102,9 @@ SDL-SHARED/
 
 -   `experiments/`: Original experiment definition and experiment-level
     control state.
--   `tasks/<MACHINE_ID>/`: Instructions written by the orchestrator for
+-   `instructions/<STATION_ID>/`: Instructions written by the orchestrator for
     that station.
--   `status/<MACHINE_ID>/`: Status reports written by that station.
+-   `status/<STATION_ID>/`: Status reports written by that station.
 -   `data/`: Scientific outputs such as CSV, spectra, images, XRD data,
     hyperspectral cubes and logs.
 
@@ -539,3 +539,14 @@ Pause, Resume and Abort affect only experiment flow. They do not
 remotely operate or interrupt instruments. This keeps orchestration
 independent of instrument hardware and straightforward to test and
 maintain.
+
+
+## 14. Physical machine and logical Station identities
+
+The runtime protocol distinguishes three identifiers:
+
+- `MACHINE_ID` identifies the physical computer. Machine heartbeats are stored at `heartbeat/machines/<MACHINE_ID>.json`.
+- `STATION_ID` identifies one independently running Station process. Instructions and task statuses are stored under `instructions/<STATION_ID>/` and `status/<STATION_ID>/`.
+- `INSTRUMENT_ID` identifies the instrument controlled by that Station. Instrument health is stored at `heartbeat/instruments/<INSTRUMENT_ID>.json`.
+
+Each Station also publishes `heartbeat/stations/<STATION_ID>.json`. The orchestrator dispatches only when the target Station heartbeat, its physical machine and its instrument are healthy. A physical machine may host multiple Station processes; their Station IDs and folders must be unique. Only one process on a physical machine should own its machine heartbeat.
