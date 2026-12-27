@@ -393,7 +393,7 @@ def test_create_next_task_waits_when_instrument_is_reserved(monkeypatch):
     engine, db = _reservation_test_session()
     try:
         machine = _add_reservation_test_machine(db, "DEPOSITION-PC")
-        _add_reservation_test_task(db, machine.id, "SPUTTERING", "running", "task-exp-1-deposition")
+        _add_reservation_test_task(db, machine.id, "DEPOSITION", "running", "task-exp-1-deposition")
 
         source_yaml = """\
 experiment_id: EXP_0002
@@ -446,7 +446,6 @@ def test_create_next_task_waits_for_station_heartbeat_then_issues(monkeypatch, t
         machine = _add_reservation_test_machine(db, "DEPOSITION-PC")
         machine.is_online = False
         instrument = Instrument(
-            station_id="DEPOSITION",
             instrument_id="DEPOSITION",
             name="Sputtering",
             status="offline",
@@ -664,7 +663,7 @@ characterization:
         db.add_all(experiments)
         # This scheduling test exercises Station contention with live Stations.
         for machine_id, instrument_id in (
-            ("DEPOSITION-PC", "SPUTTERING"),
+            ("DEPOSITION-PC", "DEPOSITION"),
             ("RAMAN-PC", "RAMAN"),
         ):
             machine = Machine(
@@ -1092,7 +1091,6 @@ def test_campaign_stop_and_reopen_preserve_completed_work_and_active_task_progre
             name="Active characterization",
             status="running",
             machine_id=machine.id,
-            station_id="RAMAN",
             station_id="RAMAN",
             instrument_id="RAMAN",
             experiment_id=exp2.id,
