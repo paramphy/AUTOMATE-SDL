@@ -338,7 +338,7 @@ Orchestration/
             └── <TECHNIQUE>/
 ```
 
-The orchestrator publishes task instruction JSON files under instructions/<MACHINE_ID>/. Each station agent checks both machine_id and instrument_id in an instruction before claiming it, so multiple agents on one PC cannot consume each other's tasks. Agents publish task status JSON files under status/<MACHINE_ID>/.
+The orchestrator publishes task instruction JSON files under instructions/<STATION_ID>/. Each Station validates station_id, machine_id and instrument_id before claiming a task. Agents publish task status JSON files under status/<STATION_ID>/. Each Station also publishes heartbeat/stations/<STATION_ID>.json; only one process per physical PC owns heartbeat/machines/<MACHINE_ID>.json.
 
 When a target station or instrument has no fresh heartbeat, the task remains visible as waiting_for_station. Once both machine and instrument heartbeats are fresh, the orchestrator commits a dispatch intent before publishing the instruction. A recovery pass reconciles the stable task ID against instruction, claimed, and status files so a scheduler restart does not create a second physical attempt. A fresh heartbeat from any configured instrument also confirms that the shared host is alive; one instrument process is not the sole owner of machine liveness. Station agents refresh heartbeat files from a background thread while operator dialogs or instrument operations block the main loop.
 
