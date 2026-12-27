@@ -75,6 +75,16 @@ def _publish_demo_heartbeats(instrument_ids: tuple[str, ...]):
         heartbeat_root / "machines" / f"{DEMO_MACHINE}.json",
         {"timestamp": _now(), "alive": True},
     )
+    _atomic_json(
+        heartbeat_root / "stations" / "DEMO_SIMULATOR.json",
+        {
+            "station_id": "DEMO_SIMULATOR",
+            "machine_id": DEMO_MACHINE,
+            "timestamp": _now(),
+            "alive": True,
+            "state": "online",
+        },
+    )
     for instrument_id in instrument_ids:
         _atomic_json(
             heartbeat_root / "instruments" / f"{instrument_id}.json",
@@ -109,13 +119,14 @@ def _write_status(task: Task, state: str, detail: str, output_files=None):
         "protocol_version": "1.0", "task_id": task.task_id,
         "experiment_id": experiment_id,
         "step_id": task.step_id, "machine_id": machine,
+        "station_id": task.station_id or "DEMO_SIMULATOR",
         "state": state, "detail": detail, "updated_at": _now(),
     }
     if state == "running": payload["started_at"] = _now()
     if state == "completed":
         payload["completed_at"] = _now()
         payload["output_files"] = output_files or [f"data/DEMO-ORCH-001/{task.step_id.lower()}/demo_result.json"]
-    _atomic_json(SHARED_ROOT / STATUS_DIRECTORY / machine / f"{task.task_id}.json", payload)
+    _atomic_json(SHARED_ROOT / STATUS_DIRECTORY / (task.station_id or "DEMO_SIMULATOR") / f"{task.task_id}.json", payload)
 
 @router.post('/setup')
 def setup_demo(db: Session = Depends(get_db)):
