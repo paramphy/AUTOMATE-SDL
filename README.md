@@ -365,12 +365,16 @@ Machine and Station heartbeats are independent. The Station heartbeat includes i
 }
 ```
 
-Example instrument heartbeat:
+Example Station heartbeat (instrument readiness is reported here):
 
 ```json
 {
+  "station_id": "THORCAM",
+  "machine_id": "SULFURIZATION-PC",
   "timestamp": "2026-12-19T10:00:00Z",
-  "alive": true
+  "state": "online",
+  "instrument_state": "ready",
+  "current_task_id": null
 }
 ```
 
