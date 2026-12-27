@@ -12,8 +12,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-from fastapi import APIRouter, HTTPException
 import yaml
+from fastapi import APIRouter, HTTPException
 
 from app.core.config import APP_CONFIG, OUTPUT_DIRECTORY, SHARED_ROOT
 
@@ -164,14 +164,12 @@ def _discover_output_folders(
     return campaign_directories, experiment_directories
 
 
-
-
 def _normalise_output_name(value: Any) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
 
 
 def _direct_file_count(directory: Path) -> int | None:
-    """Count files directly inside a technique folder without recursively scanning large data."""
+    """Count direct technique-folder files without recursively scanning large datasets."""
     try:
         return sum(
             1
@@ -207,7 +205,10 @@ def _workflow_outputs(experiment_directory: Path) -> list[dict[str, Any]]:
     for step in progress_steps:
         step_id = str(step.get("step_id") or "")
         step_name = str(step.get("name") or "")
-        aliases = [_normalise_output_name(step_id), _normalise_output_name(step_name)]
+        aliases = [
+            _normalise_output_name(step_id),
+            _normalise_output_name(step_name),
+        ]
         aliases = [alias for alias in aliases if alias]
 
         match = next(
@@ -239,9 +240,21 @@ def _workflow_outputs(experiment_directory: Path) -> list[dict[str, Any]]:
                 "name": step_name or step_id or "Workflow step",
                 "output_directory": match.name if match else None,
                 "file_count": _direct_file_count(match) if match else None,
-                "started": step.get("started") if isinstance(step.get("started"), bool) else None,
-                "stopped": step.get("stopped") if isinstance(step.get("stopped"), bool) else None,
-                "done": step.get("done") if isinstance(step.get("done"), bool) else None,
+                "started": (
+                    step.get("started")
+                    if isinstance(step.get("started"), bool)
+                    else None
+                ),
+                "stopped": (
+                    step.get("stopped")
+                    if isinstance(step.get("stopped"), bool)
+                    else None
+                ),
+                "done": (
+                    step.get("done")
+                    if isinstance(step.get("done"), bool)
+                    else None
+                ),
             }
         )
 
