@@ -1895,7 +1895,7 @@ def test_unissued_task_is_cancelled_but_published_task_is_preserved(monkeypatch,
         db.add(dispatching)
         db.flush()
         instruction_path = (
-            tmp_path / "instructions" / "DEPOSITION-PC" /
+            tmp_path / "instructions" / "DEPOSITION" /
             "task-already-published.json"
         )
         instruction_path.parent.mkdir(parents=True, exist_ok=True)
