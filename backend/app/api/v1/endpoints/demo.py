@@ -12,10 +12,8 @@ from app.services_orchestration import _atomic_json, OUTPUT_DIRECTORY, safe_data
 
 router = APIRouter()
 DEMO_MACHINE = "DEMO-PC"
-DEMO_INSTRUMENT = "DEMO-INSTRUMENT"
-DEMO_INSTRUMENT_A = "DEMO-INSTRUMENT-A"
-DEMO_INSTRUMENT_B = "DEMO-INSTRUMENT-B"
-DEMO_PARALLEL_INSTRUMENTS = (DEMO_INSTRUMENT_A, DEMO_INSTRUMENT_B)
+DEMO_STATION = "DEMO_SIMULATOR"
+DEMO_PARALLEL_STATIONS = ("DEMO_SIMULATOR_A", "DEMO_SIMULATOR_B")
 
 DEMO_YAML = '''experiment_id: DEMO-ORCH-001
 description: Orchestration demonstration experiment
@@ -40,7 +38,7 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def _ensure_demo_machine(db: Session, instrument_ids: tuple[str, ...]):
+def _ensure_demo_machine(db: Session, station_ids: tuple[str, ...]):
     machine = db.query(Machine).filter_by(machine_id=DEMO_MACHINE).first()
     if machine is None:
         machine = Machine(
@@ -53,49 +51,46 @@ def _ensure_demo_machine(db: Session, instrument_ids: tuple[str, ...]):
         db.add(machine)
         db.flush()
 
-    for instrument_id in instrument_ids:
-        instrument = db.query(Instrument).filter_by(instrument_id=instrument_id).first()
+    for station_id in station_ids:
+        instrument = db.query(Instrument).filter_by(instrument_id=station_id).first()
         if instrument is None:
-            instrument = Instrument(
-                instrument_id=instrument_id,
-                name=instrument_id.replace("-", " ").title(),
+            db.add(Instrument(
+                instrument_id=station_id,
+                name=station_id.replace("_", " ").title(),
                 instrument_type="Simulation",
                 status="unknown",
                 machine_id=machine.id,
-            )
-            db.add(instrument)
+            ))
         else:
             instrument.machine_id = machine.id
     return machine
 
 
-def _publish_demo_heartbeats(instrument_ids: tuple[str, ...]):
+def _publish_demo_heartbeats(station_ids: tuple[str, ...]):
     heartbeat_root = SHARED_ROOT / HEARTBEAT_DIRECTORY
     _atomic_json(
         heartbeat_root / "machines" / f"{DEMO_MACHINE}.json",
         {"timestamp": _now(), "alive": True},
     )
-    _atomic_json(
-        heartbeat_root / "stations" / "DEMO_SIMULATOR.json",
-        {
-            "station_id": "DEMO_SIMULATOR",
-            "machine_id": DEMO_MACHINE,
-            "timestamp": _now(),
-            "alive": True,
-            "state": "online",
-        },
-    )
-    for instrument_id in instrument_ids:
+    for station_id in station_ids:
         _atomic_json(
-            heartbeat_root / "instruments" / f"{instrument_id}.json",
-            {"timestamp": _now(), "alive": True},
+            heartbeat_root / "stations" / f"{station_id}.json",
+            {
+                "station_id": station_id,
+                "machine_id": DEMO_MACHINE,
+                "timestamp": _now(),
+                "alive": True,
+                "state": "online",
+                "instrument_state": "ready",
+                "current_task_id": None,
+            },
         )
 
 
-def _parallel_experiment_yaml(campaign_id: str, experiment_id: str, instrument_id: str) -> str:
+def _parallel_experiment_yaml(campaign_id: str, experiment_id: str, station_id: str) -> str:
     return f'''campaign_id: {campaign_id}
 experiment_id: {experiment_id}
-description: Parallel scheduler simulation on {instrument_id}
+description: Parallel scheduler simulation on {station_id}
 materials: {{}}
 synthesis:
   deposition:
@@ -105,8 +100,7 @@ synthesis:
 characterization:
   - technique: demo_measurement
     enabled: true
-    station_id: DEMO_SIMULATOR
-    instrument_id: {instrument_id}
+    station_id: {station_id}
     experiment_type: demo_measurement
     experiment_name: Simulated measurement
     measurement_mode: simulated
@@ -119,7 +113,7 @@ def _write_status(task: Task, state: str, detail: str, output_files=None):
         "protocol_version": "1.0", "task_id": task.task_id,
         "experiment_id": experiment_id,
         "step_id": task.step_id, "machine_id": machine,
-        "station_id": task.station_id or "DEMO_SIMULATOR",
+        "station_id": task.station_id or DEMO_STATION,
         "state": state, "detail": detail, "updated_at": _now(),
     }
     if state == "running": payload["started_at"] = _now()
@@ -132,13 +126,13 @@ def _write_status(task: Task, state: str, detail: str, output_files=None):
 def setup_demo(db: Session = Depends(get_db)):
     if not APP_CONFIG.get("settings", {}).get("demo_mode_enabled", True):
         raise HTTPException(404, "Demo simulator is disabled in orchestration_config.yaml.")
-    _ensure_demo_machine(db, (DEMO_INSTRUMENT,))
+    _ensure_demo_machine(db, (DEMO_STATION,))
     prior_runs = db.query(Experiment).filter(Experiment.experiment_id.like("DEMO-ORCH-%")).count()
     experiment_id = f"DEMO-ORCH-{prior_runs + 1:03d}"
     demo_yaml = DEMO_YAML.replace("DEMO-ORCH-001", experiment_id)
     # Publish independent machine and instrument heartbeats. The demo heartbeat
     # refresher in orchestration_tick keeps these alive while the backend runs.
-    _publish_demo_heartbeats((DEMO_INSTRUMENT,))
+    _publish_demo_heartbeats((DEMO_STATION,))
     from app.services_orchestration import parse_experiment_yaml
     doc, _ = parse_experiment_yaml(demo_yaml)
     demo_folder = (
@@ -156,7 +150,7 @@ def setup_demo(db: Session = Depends(get_db)):
     db.add(exp); db.commit(); db.refresh(exp)
     (SHARED_ROOT / "experiments").mkdir(parents=True, exist_ok=True)
     (SHARED_ROOT / "experiments" / f"{exp.experiment_id}.yaml").write_text(demo_yaml, encoding="utf-8")
-    return {"message": "Demo machine, instrument and experiment created.", "machine_id": DEMO_MACHINE, "instrument_id": DEMO_INSTRUMENT, "experiment_id": exp.experiment_id}
+    return {"message": "Demo machine, Station and experiment created.", "machine_id": DEMO_MACHINE, "station_id": DEMO_STATION, "experiment_id": exp.experiment_id}
 
 
 @router.post('/campaign')
@@ -165,8 +159,9 @@ def setup_parallel_demo_campaign(db: Session = Depends(get_db)):
     if not APP_CONFIG.get("settings", {}).get("demo_mode_enabled", True):
         raise HTTPException(404, "Demo simulator is disabled in orchestration_config.yaml.")
 
-    _ensure_demo_machine(db, (DEMO_INSTRUMENT, *DEMO_PARALLEL_INSTRUMENTS))
-    _publish_demo_heartbeats((DEMO_INSTRUMENT, *DEMO_PARALLEL_INSTRUMENTS))
+    station_ids = (DEMO_STATION, *DEMO_PARALLEL_STATIONS)
+    _ensure_demo_machine(db, station_ids)
+    _publish_demo_heartbeats(station_ids)
 
     campaign_id = f"DEMO-PARALLEL-{uuid.uuid4().hex[:8].upper()}"
     campaign = Campaign(
@@ -185,18 +180,18 @@ def setup_parallel_demo_campaign(db: Session = Depends(get_db)):
     db.flush()
 
     slots = (
-        (1, DEMO_INSTRUMENT_A, "Parallel experiment 1 — instrument A"),
-        (2, DEMO_INSTRUMENT_B, "Parallel experiment 2 — instrument B"),
-        (3, DEMO_INSTRUMENT_A, "Waiting experiment 3 — reuses instrument A"),
+        (1, DEMO_PARALLEL_STATIONS[0], "Parallel experiment 1 — Station A"),
+        (2, DEMO_PARALLEL_STATIONS[1], "Parallel experiment 2 — Station B"),
+        (3, DEMO_PARALLEL_STATIONS[0], "Waiting experiment 3 — reuses Station A"),
     )
     experiments = []
     campaign_data_folder = (
         f"{safe_data_folder_name(campaign.name, campaign_id)}__{campaign_id}"
     )
-    for order, instrument_id, name in slots:
+    for order, station_id, name in slots:
         experiment_id = f"{campaign_id}-EXP-{order:02d}"
         experiment_folder = safe_data_folder_name(name, experiment_id)
-        source_yaml = _parallel_experiment_yaml(campaign_id, experiment_id, instrument_id)
+        source_yaml = _parallel_experiment_yaml(campaign_id, experiment_id, station_id)
         experiment = Experiment(
             experiment_id=experiment_id,
             source_experiment_id=f"DEMO-EXP-{order:03d}",
@@ -228,7 +223,7 @@ def setup_parallel_demo_campaign(db: Session = Depends(get_db)):
         "message": "Parallel demo campaign created. Start it to issue the first two tasks.",
         "campaign_id": campaign.campaign_id,
         "experiment_ids": [experiment.experiment_id for experiment, _ in experiments],
-        "instrument_ids": list(DEMO_PARALLEL_INSTRUMENTS),
+        "station_ids": list(DEMO_PARALLEL_STATIONS),
         "parallel_task_count": 2,
         "waiting_experiment_id": experiments[2][0].experiment_id,
     }
