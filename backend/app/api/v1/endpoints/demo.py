@@ -105,7 +105,7 @@ synthesis:
 characterization:
   - technique: demo_measurement
     enabled: true
-    machine_id: {DEMO_MACHINE}
+    station_id: DEMO_SIMULATOR
     instrument_id: {instrument_id}
     experiment_type: demo_measurement
     experiment_name: Simulated measurement
