@@ -561,7 +561,7 @@ function WorkspaceApp({user,onLogout}:{user:SessionUser;onLogout:()=>void}){
        <section className="panel"><table><thead><tr><th>Machine</th><th>Machine ID</th><th>Description / location</th><th>Status</th><th>Last heartbeat</th></tr></thead><tbody>{machines.map(m=><tr key={m.id}><td><b>{m.name}</b></td><td>{m.machine_id}</td><td>{m.location||m.description||'—'}</td><td><Pill value={m.is_online?'Online':m.is_online===false?'Offline':niceStatus(m.status)}/></td><td>{heartbeat(m.last_heartbeat)}</td></tr>)}</tbody></table></section>
       </>}/>
       <Route path="/instruments" element={<>
-       <PageHeading title="Instruments" description="Instrument heartbeat is independent of the host PC." aside={<Pill value={instruments.length+' instruments'}/>}/>
+       <PageHeading title="Instruments" description="Instrument readiness is reported by its owning Station." aside={<Pill value={instruments.length+' instruments'}/>}/>
        <section className="panel"><table><thead><tr><th>Instrument</th><th>Type</th><th>Machine</th><th>Status</th><th>Health detail</th><th>Last heartbeat</th></tr></thead><tbody>{instruments.map(i=><tr key={i.id}><td><b>{i.name}</b><small>{i.instrument_id}</small></td><td>{i.instrument_type||i.type||'—'}</td><td>{i.machine?.name||i.machine_name||'—'}</td><td><Pill value={niceStatus(instrumentState(i))}/></td><td className="instrument-health-detail">{i.heartbeat_message||'—'}</td><td>{heartbeat(i.last_heartbeat)}</td></tr>)}</tbody></table></section>
       </>}/>
       <Route path="/tasks" element={<>
