@@ -180,6 +180,7 @@ def _write_heartbeat_files(machine_state: str, instrument_state: str, message: s
             "state": machine_state,
             "updated_at": timestamp,
             "message": message,
+            "instrument_state": instrument_state,
         },
     )
     atomic_write_json(
@@ -188,18 +189,6 @@ def _write_heartbeat_files(machine_state: str, instrument_state: str, message: s
             "machine_id": MACHINE_ID,
             "hostname": socket.gethostname(),
             "state": machine_state,
-            "software_version": SOFTWARE_VERSION,
-            "git_commit": GIT_COMMIT,
-            "updated_at": timestamp,
-            "message": message,
-        },
-    )
-    atomic_write_json(
-        SHARED_FOLDER / "heartbeat" / "instruments" / f"{STATION_ID}.json",
-        {
-            "machine_id": MACHINE_ID,
-            "instrument_type": "simulation",
-            "state": instrument_state,
             "software_version": SOFTWARE_VERSION,
             "git_commit": GIT_COMMIT,
             "updated_at": timestamp,
@@ -262,11 +251,6 @@ def process_instruction(instruction_path: Path) -> None:
             raise ValueError(
                 f"Instruction targets machine {task.get('machine_id')}, not {MACHINE_ID}"
             )
-        if task.get("instrument_id") != STATION_ID:
-            raise ValueError(
-                f"Instruction targets {task.get('instrument_id')}, not {STATION_ID}"
-            )
-
         available, message = check_instrument()
         if not available:
             publish_status(task_id, "blocked", message=message)
