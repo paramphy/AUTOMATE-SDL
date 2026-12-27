@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 from time import perf_counter
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -93,11 +94,11 @@ def _upload_state(record: dict[str, Any]) -> tuple[str, list[str]]:
     return "NOT_STARTED", []
 
 
-def _is_backup_directory(directory) -> bool:
+def _is_backup_directory(directory: Path) -> bool:
     return ".backup-run" in directory.name.casefold()
 
 
-def _output_subdirectories(directory) -> list:
+def _output_subdirectories(directory: Path) -> list[Path]:
     """List real output directories while ignoring preserved campaign backups."""
     try:
         return sorted(
@@ -117,7 +118,9 @@ def _output_subdirectories(directory) -> list:
         ) from error
 
 
-def _discover_output_folders(data_directory):
+def _discover_output_folders(
+    data_directory: Path,
+) -> tuple[list[Path], list[Path]]:
     """Return campaign roots and experiment roots for current and legacy layouts.
 
     Current layout:
@@ -172,7 +175,7 @@ def list_nomad_manifests() -> dict[str, Any]:
     for directory in experiment_directories:
         manifest_path = directory / MANIFEST_NAME
         record: dict[str, Any] = {
-            "folder_name": directory.name,
+            "folder_name": directory.relative_to(data_directory).as_posix(),
             "experiment_id": directory.name,
             "manifest_status": "missing",
             "manifest": None,
