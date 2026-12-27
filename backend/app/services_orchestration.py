@@ -797,6 +797,15 @@ def _sync_station_registry(db: Session) -> None:
             machine.name = machine_name
 
         instrument = db.query(Instrument).filter_by(instrument_id=station_id).first()
+        if instrument is None and station.get("legacy_instrument_id"):
+            # Rename the pre-two-ID registry row in place rather than creating
+            # duplicate equipment records during the first post-upgrade sync.
+            instrument = db.query(Instrument).filter_by(
+                instrument_id=str(station["legacy_instrument_id"])
+            ).first()
+            if instrument is not None:
+                instrument.instrument_id = station_id
+
         instrument_name = str(
             station.get("instrument_name")
             or station.get("name")
