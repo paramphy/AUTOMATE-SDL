@@ -506,6 +506,14 @@ characterization: []
         machine.is_online = True
         instrument.is_alive = True
         instrument.status = "online"
+        station_heartbeat = tmp_path / "heartbeat" / "stations" / "DEPOSITION-PC.json"
+        station_heartbeat.parent.mkdir(parents=True, exist_ok=True)
+        station_heartbeat.write_text(json.dumps({
+            "station_id": "DEPOSITION-PC",
+            "machine_id": "DEPOSITION-PC",
+            "state": "online",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }), encoding="utf-8")
         orchestration._create_next_task(db, experiment)
 
         assert task.status == "dispatch_pending"
@@ -887,7 +895,7 @@ def test_import_descriptive_campaign_and_experiment_paths_without_changing_runti
         orchestration, "load_config", lambda: _campaign_import_test_config()
     )
     # This test covers imported IDs and output naming, not heartbeat gating.
-    monkeypatch.setattr(orchestration, "_station_is_ready", lambda db, machine_id, instrument_id: True)
+    monkeypatch.setattr(orchestration, "_station_is_ready", lambda db, station_id, machine_id, instrument_id: True)
 
     published = []
     monkeypatch.setattr(
@@ -1289,7 +1297,7 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
         orchestration, "load_config", lambda: _campaign_import_test_config()
     )
     # This test covers rerun data-root policy, not heartbeat gating.
-    monkeypatch.setattr(orchestration, "_station_is_ready", lambda db, machine_id, instrument_id: True)
+    monkeypatch.setattr(orchestration, "_station_is_ready", lambda db, station_id, machine_id, instrument_id: True)
 
     published = []
     monkeypatch.setattr(
@@ -1822,7 +1830,7 @@ def test_dispatch_reconciles_existing_instruction_without_overwriting(monkeypatc
         db.commit()
 
         instruction_path = (
-            tmp_path / "instructions" / "DEPOSITION-PC" /
+            tmp_path / "instructions" / "DEPOSITION" /
             "task-stable-dispatch-id.json"
         )
         instruction_path.parent.mkdir(parents=True, exist_ok=True)
