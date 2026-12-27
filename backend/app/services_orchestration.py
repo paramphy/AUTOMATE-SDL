@@ -699,9 +699,24 @@ def resolve_output_conflict(db: Session, exp: Experiment, decision: str) -> Task
 
 
 def _task_station_id(task: Task) -> str:
-    """Resolve stored Station identity, including pre-migration task records."""
+    """Resolve Station identity, including legacy pre-two-ID task records."""
     if task.station_id:
         return str(task.station_id)
+
+    # Historical tasks may only have the old instrument column. Resolve that
+    # value through the one-time config aliases for display/recovery compatibility.
+    legacy_id = str(task.instrument_id or "").strip()
+    if legacy_id:
+        for station_id, station in _station_dirs().items():
+            if not isinstance(station, dict):
+                continue
+            aliases = {
+                _normal(str(station_id)),
+                _normal(str(station.get("legacy_instrument_id") or "")),
+            }
+            if _normal(legacy_id) in aliases:
+                return str(station_id)
+
     return str(task.machine.machine_id if task.machine else "")
 
 
