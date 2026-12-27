@@ -543,10 +543,9 @@ maintain.
 
 ## 14. Physical machine and logical Station identities
 
-The runtime protocol distinguishes three identifiers:
+The runtime protocol distinguishes two identifiers:
 
 - `MACHINE_ID` identifies the physical computer. Machine heartbeats are stored at `heartbeat/machines/<MACHINE_ID>.json`.
-- `STATION_ID` identifies one independently running Station process. Instructions and task statuses are stored under `instructions/<STATION_ID>/` and `status/<STATION_ID>/`.
-- `INSTRUMENT_ID` identifies the instrument controlled by that Station. Instrument health is stored at `heartbeat/instruments/<INSTRUMENT_ID>.json`.
+- `STATION_ID` identifies one independently running Station process and its exclusively controlled instrument. Instructions, task statuses, and instrument health are stored under `instructions/<STATION_ID>/`, `status/<STATION_ID>/`, and `heartbeat/stations/<STATION_ID>.json`.
 
-Each Station also publishes `heartbeat/stations/<STATION_ID>.json`. The orchestrator dispatches only when the target Station heartbeat, its physical machine and its instrument are healthy. A physical machine may host multiple Station processes; their Station IDs and folders must be unique. Only one process on a physical machine should own its machine heartbeat.
+The Station heartbeat reports both process liveness and instrument readiness through `instrument_state`. The orchestrator dispatches only when the target Station and its physical machine are healthy and the instrument is ready. A physical machine may host multiple Station processes; their Station IDs and folders must be unique. Only one process on a physical machine should own its machine heartbeat.
