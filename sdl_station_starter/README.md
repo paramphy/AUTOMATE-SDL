@@ -57,7 +57,7 @@ The popup is mandatory for every task by default. **Problem** publishes `blocked
    python examples/submit_task.py --shared Z:\SDL-SHARED --machine SULFURIZATION-PC --station THORCAM --operation camera.capture --experiment EXP_0001 --sample SAMPLE_001 --parameters '{"output_path":"data/EXP_0001/hyperspectral/thorcam_test.tif","exposure_ms":10,"gain":0,"binning":1}'
    ```
 
-The camera Station expects the wrapper interface previously discussed: `from thorcam_api import ThorCam`, context-manager use, `set_parameters(exposure_ms=..., gain=..., binning=...)`, `capture()`, and `save(frame, path)`. I have not been able to inspect the currently installed `thorcam_api` source in this conversation, so verify these method signatures against the installed v0.1 package before connecting the camera. If they differ, only the `check_instrument()` and `execute()` hooks should need adjustment.
+The camera Station expects the wrapper interface previously discussed: `from thorcam_api import ThorCam`, context-manager use, `set_parameters(exposure_ms=..., gain=...)`, `capture()`, and `save(frame, path)`. I have not been able to inspect the currently installed `thorcam_api` source in this conversation, so verify these method signatures against the installed v0.1 package before connecting the camera. If they differ, only the `check_instrument()` and `execute()` hooks should need adjustment.
 
 A `camera.check` task can test connectivity without capturing a frame. The camera check opens and closes the camera, so it may briefly reserve the device; increase `INSTRUMENT_CHECK_INTERVAL_S` or adapt the check if this conflicts with acquisition.
 
@@ -69,12 +69,12 @@ The Station can run as a background process, but Tkinter needs an interactive de
 
 Instruction JSON requires `operation`; recommended fields are `task_id`, `experiment_id`, `sample_id`, `machine_id`, `station_id`, `parameters`, and `operator_instructions`. The Station validates exact `machine_id` and `station_id` matches before claiming an instruction.
 
-Statuses currently published: `waiting_for_operator`, `running`, `completed`, `blocked`, `cancelled`, `failed`. Machine heartbeat states include `online`, `busy`, `offline`; instrument heartbeat states include `ready`, `unavailable`, `waiting_for_operator`, `busy`, `fault`, `offline`.
+Statuses currently published: `waiting_for_operator`, `running`, `completed`, `blocked`, `cancelled`, `failed`. Machine heartbeat states include `online`, `busy`, `offline`. The Station heartbeat includes `instrument_state` values such as `ready`, `unavailable`, `waiting_for_operator`, `busy`, `fault`, and `offline`.
 
 This is a starter protocol, not yet a full production recovery mechanism. Ensure the Orchestrator uses unique task IDs and treats status files as the task outcome. Do not delete `.claimed` files until recovery has been reviewed.
 
 
-## Station identity (protocol 1.1)
+## Station identity (protocol 1.2)
 
 Every Station configuration defines two identities:
 
