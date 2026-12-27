@@ -28,113 +28,38 @@ def _normal(s: str) -> str:
 
 
 def _resolve_step_instrument(step: dict[str, Any]) -> str | None:
-    """Resolve a workflow step to an instrument registered on its target station.
-
-    Explicit per-step instrument IDs take precedence. Otherwise, the optional
-    technique_instruments configuration maps canonical technique/operation names
-    to instrument IDs. The mapped ID must still belong to the selected station.
-    """
-    cfg = load_config()
-    station_id = str(step.get("station_id") or "")
-    station = cfg.get("stations", {}).get(station_id, {})
-    configured = station.get("instruments", []) if isinstance(station, dict) else []
-    configured_ids = list(configured.keys()) if isinstance(configured, dict) else list(configured)
-    configured_ids = [str(value) for value in configured_ids if str(value).strip()]
-
-    def configured_match(value: str) -> str | None:
-        return next(
-            (item for item in configured_ids if _normal(item) == _normal(value)),
-            None,
-        )
-
-    explicit = str(step.get("instrument_id") or "").strip()
-    if explicit:
-        return configured_match(explicit)
-
-    # Repeated techniques have suffixes such as _02. Strip only the generated
-    # occurrence suffix before resolving the technique-to-instrument mapping.
-    base_step_id = re.sub(r"_\d+$", "", str(step.get("step_id") or ""))
-    technique_key = _normal(base_step_id)
-    operation_key = _normal(str(step.get("operation") or ""))
-    aliases = {technique_key}
-    if operation_key:
-        aliases.add(operation_key)
-    if technique_key in {"thorlabs_camera", "thorcam"} or operation_key == "camera_capture":
-        aliases.update({"thorlabs_camera", "thorcam"})
-
-    technique_map = cfg.get("technique_instruments", {})
-    if isinstance(technique_map, dict):
-        mapped_values = [
-            str(value).strip()
-            for key, value in technique_map.items()
-            if _normal(str(key)) in aliases and str(value).strip()
-        ]
-        normalized_mappings = {_normal(value) for value in mapped_values}
-        if mapped_values:
-            # Multiple aliases may be configured, but they must agree.
-            if len(normalized_mappings) != 1:
-                return None
-            # A configured mapping is authoritative. If it points to an
-            # instrument not registered on this station, fail closed.
-            return configured_match(mapped_values[0])
-
-    matches = [
-        value for value in configured_ids
-        if _normal(value) in aliases
-    ]
-    # Backward-compatible exact matching remains available for techniques
-    # without an explicit mapping. Never select an arbitrary station instrument.
-    return matches[0] if len(matches) == 1 else None
+    """Return the Station identity, which also identifies its sole instrument."""
+    station_id = str(step.get("station_id") or "").strip()
+    return station_id if station_id in _station_dirs() else None
 
 
 ACTIVE_TASK_STATUSES = ('waiting_for_station', 'dispatch_pending', 'dispatching', 'pending', 'waiting_for_operator', 'running', 'blocked')
 
 
-def _station_is_ready(db: Session, station_id: str, machine_id: str, instrument_id: str | None) -> bool:
-    """Require fresh Station, machine and instrument heartbeats."""
-    if not station_id or not instrument_id:
+def _station_is_ready(db: Session, station_id: str, machine_id: str) -> bool:
+    """Require fresh machine and Station heartbeats; Station reports instrument health."""
+    if not station_id:
         return False
-    station_data = _read_json(SHARED_ROOT / HEARTBEAT_DIRECTORY / "stations" / f"{station_id}.json")
-    station_ts = _parse_dt((station_data or {}).get("updated_at") or (station_data or {}).get("timestamp"))
-    station_alive = bool(station_data and station_data.get("station_id") == station_id
-        and station_data.get("machine_id") == machine_id
-        and _heartbeat_state(station_data, instrument=False) is True
-        and _heartbeat_is_fresh(station_ts, utcnow(), int(HEARTBEAT_STALE_SECONDS)))
+    data = _read_json(SHARED_ROOT / HEARTBEAT_DIRECTORY / "stations" / f"{station_id}.json")
+    ts = _parse_dt((data or {}).get("updated_at") or (data or {}).get("timestamp"))
+    station_alive = bool(
+        data and data.get("station_id") == station_id and data.get("machine_id") == machine_id
+        and _heartbeat_state(data, instrument=False) is True
+        and str(data.get("instrument_state") or "").lower() in {"ready", "available", "idle"}
+        and _heartbeat_is_fresh(ts, utcnow(), int(HEARTBEAT_STALE_SECONDS))
+    )
     machine = db.query(Machine).filter_by(machine_id=machine_id).first()
-    instrument = db.query(Instrument).filter_by(instrument_id=instrument_id).first()
-    return bool(station_alive and machine and machine.is_online is True and instrument
-        and instrument.machine_id == machine.id and instrument.is_alive is True
-        and instrument.status not in {"offline", "unavailable", "error", "fault", "unknown"})
+    return bool(station_alive and machine and machine.is_online is True)
 
 
-def _instrument_is_available(db: Session, instrument_id: str | None, machine_id: int) -> bool:
-    """Return whether a physical instrument can accept another task.
-
-    A task reserves its instrument from the moment it is queued for a station,
-    including while the station is offline, awaiting an operator, running, or
-    blocked. Terminal tasks release the reservation.
-
-    Older task records may not contain instrument_id. Such a task conservatively
-    reserves every instrument on its machine until its status becomes terminal.
-    An unresolved instrument assignment is treated the same way: it may run only
-    when the target machine has no other active task.
-    """
-    requested_id = _normal(str(instrument_id)) if instrument_id else None
+def _station_is_available(db: Session, station_id: str, machine_id: int) -> bool:
+    """A Station owns one instrument and can execute only one task at a time."""
     active_tasks = db.query(Task).filter(Task.status.in_(ACTIVE_TASK_STATUSES)).all()
-
     for active in active_tasks:
-        active_id = _normal(str(active.instrument_id)) if active.instrument_id else None
-        if requested_id and active_id and active_id == requested_id:
+        if active.station_id and str(active.station_id) == station_id:
             return False
-        # A legacy task with no instrument identity reserves its whole machine.
-        # If even its machine is unknown, fail closed and treat it as global.
-        if active_id is None and (active.machine_id is None or active.machine_id == machine_id):
+        if not active.station_id and (active.machine_id is None or active.machine_id == machine_id):
             return False
-        # If the requested instrument cannot be resolved, reserve the target
-        # machine rather than allowing an unsafe concurrent operation.
-        if requested_id is None and active.machine_id == machine_id:
-            return False
-
     return True
 
 def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
@@ -232,7 +157,6 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
             'name':step_name,
             'station_id':station_id,
             'machine_id':machine,
-            'instrument_id':item.get('instrument_id'),
             'experiment_type':experiment_type,
             'experiment_name':str(experiment_name),
             'sample_id':item.get('sample_id') or doc.get('sample_id'),
@@ -267,13 +191,10 @@ def validate_step_instruments(steps: list[dict[str, Any]]) -> None:
     requiring a live station registry.
     """
     for step in steps:
-        instrument_id = _resolve_step_instrument(step)
-        if not instrument_id:
+        if not _resolve_step_instrument(step):
             raise ValueError(
-                "No configured instrument matches workflow technique "
-                f"'{step['step_id']}' on station '{step['machine_id']}'. "
-                "Check stations.<machine>.instruments and technique_instruments "
-                "in orchestration_config.yaml."
+                f"No configured Station matches workflow step '{step['step_id']}' "
+                f"(Station: '{step.get('station_id')}'). Check routes and stations in orchestration_config.yaml."
             )
 
 def _atomic_json(path: Path, payload: dict):
@@ -524,7 +445,6 @@ def _instruction_payload(exp: Experiment, task: Task) -> dict:
         "task_id": task.task_id,
         "station_id": station_id,
         "machine_id": machine_id,
-        "instrument_id": task.instrument_id,
         "experiment_name": str(step.get("experiment_name") or experiment_type),
         "experiment_type": experiment_type,
         "source_experiment_id": exp.source_experiment_id or exp.experiment_id,
@@ -780,17 +700,7 @@ def _task_station_id(task: Task) -> str:
     """Resolve stored Station identity, including pre-migration task records."""
     if task.station_id:
         return str(task.station_id)
-    machine_id = task.machine.machine_id if task.machine else ""
-    instrument_id = str(task.instrument_id or "")
-    for station_id, station in _station_dirs().items():
-        if not isinstance(station, dict):
-            continue
-        configured_machine = str(station.get("machine_id") or station_id)
-        instruments = station.get("instruments") or []
-        configured_ids = list(instruments.keys()) if isinstance(instruments, dict) else list(instruments)
-        if configured_machine == machine_id and instrument_id in {str(value) for value in configured_ids}:
-            return str(station_id)
-    return str(machine_id)
+    return str(task.machine.machine_id if task.machine else "")
 
 
 def _status_file(task: Task) -> Path:
@@ -1113,18 +1023,11 @@ def _create_next_task(db: Session, exp: Experiment):
     destination_path = _destination_path(destination)
     task_id = f"task-{exp.experiment_id}-{next_index + 1:03d}-{uuid.uuid4().hex[:8]}"
 
-    instrument_id = _resolve_step_instrument(step)
-    if not instrument_id:
-        raise ValueError(
-            "No configured instrument matches workflow technique "
-            f"'{step['step_id']}' on station '{step['machine_id']}'. "
-            "Check the station instruments list and technique mapping in orchestration_config.yaml."
-        )
+    if not _resolve_step_instrument(step):
+        raise ValueError(f"No configured Station matches workflow step '{step['step_id']}'.")
 
-    # Check instrument reservation before creating either a normal task or an
-    # output-conflict decision. The conflict task itself then reserves the
-    # physical instrument while the operator decides what to do.
-    if not _instrument_is_available(db, instrument_id, machine.id):
+    # A Station owns one instrument; reserve the Station for this task.
+    if not _station_is_available(db, station_id, machine.id):
         return
 
     parameters = dict(step.get("parameters") or {})
@@ -1140,7 +1043,7 @@ def _create_next_task(db: Session, exp: Experiment):
             # Fail closed when the shared folder cannot be inspected.
             output_exists = True
 
-    station_ready = _station_is_ready(db, station_id, machine_id, instrument_id)
+    station_ready = _station_is_ready(db, station_id, machine_id)
     task = Task(
         task_id=task_id,
         step_id=step["step_id"],
@@ -1156,7 +1059,7 @@ def _create_next_task(db: Session, exp: Experiment):
         error=f"{OUTPUT_CONFLICT_PREFIX}{destination_path}" if output_exists else None,
         machine_id=machine.id,
         station_id=station_id,
-        instrument_id=instrument_id,
+        instrument_id=station_id,  # legacy DB column mirrors Station ID; not a separate identity
         experiment_id=exp.id,
     )
     db.add(task)
