@@ -58,6 +58,7 @@ export type NomadManifestRecord = {
   errors: string[]
 }
 export type NomadManifestSummary = {
+  campaigns: number
   total: number
   uploaded: number
   in_progress: number
