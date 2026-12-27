@@ -176,10 +176,11 @@ def _write_heartbeat_files(machine_state: str, instrument_state: str, message: s
         "station_id": STATION_ID, "machine_id": MACHINE_ID, "instrument_id": INSTRUMENT_ID,
         "hostname": socket.gethostname(), "state": machine_state,
         "updated_at": utc_now(), "message": message, "current_task_id": current_task_id})
-    atomic_write_json(SHARED_FOLDER / "heartbeat" / "machines" / f"{MACHINE_ID}.json", {
-        "machine_id": MACHINE_ID, "hostname": socket.gethostname(), "state": machine_state,
-        "updated_at": timestamp, "message": message,
-    })
+    if PUBLISH_MACHINE_HEARTBEAT:
+        atomic_write_json(SHARED_FOLDER / "heartbeat" / "machines" / f"{MACHINE_ID}.json", {
+            "machine_id": MACHINE_ID, "hostname": socket.gethostname(), "state": machine_state,
+            "updated_at": timestamp, "message": message,
+        })
     atomic_write_json(SHARED_FOLDER / "heartbeat" / "instruments" / f"{INSTRUMENT_ID}.json", {
         "machine_id": MACHINE_ID, "instrument_id": INSTRUMENT_ID,
         "state": instrument_state, "updated_at": timestamp, "message": message, "current_task_id": current_task_id,
