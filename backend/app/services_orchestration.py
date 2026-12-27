@@ -441,7 +441,7 @@ def _instruction_payload(exp: Experiment, task: Task) -> dict:
     machine_id = task.machine.machine_id if task.machine else step["machine_id"]
     station_id = task.station_id or step.get("station_id") or machine_id
     return {
-        "protocol_version": "1.1",
+        "protocol_version": "1.2",
         "task_id": task.task_id,
         "station_id": station_id,
         "machine_id": machine_id,
