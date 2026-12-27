@@ -21,7 +21,7 @@ nomad:
   timeout_seconds: 3
 
 # Every Station controls exactly one instrument. Its STATION_ID is also the
-# instrument identity; no separate instrument registry or routing ID is needed.
+# instrument identity; no separate instrument routing ID is needed.
 stations:
   DEPOSITION:
     name: Deposition Station
