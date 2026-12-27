@@ -190,7 +190,7 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
         occurrence = technique_occurrences[key]
         route_key = 'thorcam' if key == 'thorlabs_camera' else key
         demo_station_override = (
-            (item.get('station_id') or item.get('machine_id'))
+            item.get('station_id')
             if key.startswith('demo_') and cfg.get('settings', {}).get('demo_mode_enabled', False)
             else None
         )
