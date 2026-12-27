@@ -447,7 +447,7 @@ def test_second_retry_after_scheduler_error_resends_failed_final_step(
     monkeypatch.setattr(orchestration, "SHARED_ROOT", tmp_path)
     monkeypatch.setattr(orchestration, "OUTPUT_DIRECTORY", "data")
     monkeypatch.setattr(
-        orchestration, "_station_is_ready", lambda db, machine_id, instrument_id: True
+        orchestration, "_station_is_ready", lambda db, station_id, machine_id, instrument_id: True
     )
 
     try:
