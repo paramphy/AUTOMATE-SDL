@@ -1179,22 +1179,16 @@ def _refresh_demo_heartbeats():
     if not load_config().get('settings', {}).get('demo_mode_enabled', False): return
     now=utcnow().isoformat(); hb=SHARED_ROOT / HEARTBEAT_DIRECTORY
     _atomic_json(hb/'machines'/'DEMO-PC.json', {'timestamp': now, 'alive': True})
-    demo_stations = {
-        "DEMO_MEASUREMENT": "DEMO-INSTRUMENT",
-        "DEMO_ANALYSIS": "DEMO-INSTRUMENT-A",
-    }
-    for station_id, instrument_id in demo_stations.items():
-        _atomic_json(
-            hb / "stations" / f"{station_id}.json",
-            {
-                "station_id": station_id,
-                "machine_id": "DEMO-PC",
-                "instrument_id": instrument_id,
-                "timestamp": now,
-                "alive": True,
-                "state": "online",
-            },
-        )
+    _atomic_json(
+        hb / "stations" / "DEMO_SIMULATOR.json",
+        {
+            "station_id": "DEMO_SIMULATOR",
+            "machine_id": "DEMO-PC",
+            "timestamp": now,
+            "alive": True,
+            "state": "online",
+        },
+    )
     for instrument_id in ('DEMO-INSTRUMENT', 'DEMO-INSTRUMENT-A', 'DEMO-INSTRUMENT-B'):
         _atomic_json(
             hb/'instruments'/f'{instrument_id}.json',
