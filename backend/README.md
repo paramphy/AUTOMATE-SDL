@@ -11,7 +11,7 @@ Edit `config/orchestration_config.yaml`.
 - `paths.shared_root` points to the station instruction, status, heartbeat, and data share.
 - `paths.campaigns_root` points to the parent directory where Campaign Manager creates campaign folders.
 - `paths.database` is the local SQLite database. Keep this database when updating the application.
-- `stations`, `routes`, and `operations` map station IDs and experiment techniques to locally deployed agents and operation names.
+- `stations`, `routes`, and `operations` map Station IDs to physical machines and experiment techniques to operation names. Each Station controls one instrument.
 
 The configured Campaign Manager folder is:
 
@@ -32,7 +32,7 @@ This release keeps one local operator account, so the audit trail cannot disting
 
 ## Database migration
 
-The Station identity protocol adds `tasks.station_id`. Before starting the updated backend against an existing SQLite database, run the Alembic migration from the `backend` directory:
+The Station identity protocol adds `tasks.station_id`. The existing instrument table is retained for compatibility with Control Center views, but its record key mirrors the Station ID; there is no independent instrument identity. Before starting the updated backend against an existing SQLite database, run the Alembic migration from the `backend` directory:
 
 ```powershell
 python -m alembic upgrade head
@@ -62,7 +62,7 @@ The frontend sends only the campaign folder ID. The backend resolves it beneath 
 ## Campaign execution
 
 - Start imports the queue and begins the first experiment.
-- Experiment tasks are issued sequentially through `instructions/<STATION_ID>/`. The physical machine ID and logical Station ID are separate; the Station ID owns the instruction and status folders.
+- Experiment tasks are issued through `instructions/<STATION_ID>/`. The physical machine ID and logical Station ID are separate; the Station ID owns the instruction, status, and instrument-health heartbeat.
 - A following experiment is started only after every step in the current experiment has completed.
 - A failed, blocked, or cancelled station task moves the campaign to `needs_attention`.
 - Retry sets a retry pointer for the failed step and creates a new task ID. The previous failed task and event remain in history.
