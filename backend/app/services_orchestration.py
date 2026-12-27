@@ -823,7 +823,6 @@ def _apply_heartbeat(db: Session):
     now = utcnow()
     combined = _read_json(hbroot / 'heartbeat.json') or _read_json(hbroot / 'status.json') or {}
     machine_map = combined.get('machines', {}) if isinstance(combined, dict) else {}
-    instrument_map = combined.get('instruments', {}) if isinstance(combined, dict) else {}
 
     for machine in db.query(Machine).all():
         data = (
@@ -869,9 +868,8 @@ def _apply_heartbeat(db: Session):
         state = str(instrument_data.get("state") or "").strip().lower()
         instrument.status = _instrument_status(alive, state, fresh, ts is not None)
 
-    # An instrument agent heartbeat also proves that its host process is alive.
-    # This prevents one instrument agent (for example ThorCam) from being the
-    # single point of failure for the shared machine heartbeat.
+    # A fresh Station heartbeat can also confirm its host is alive when the
+    # machine-heartbeat owner is unavailable.
     for machine in db.query(Machine).all():
         live_instruments = [
             instrument for instrument in machine.instruments
@@ -1058,16 +1056,6 @@ def _refresh_demo_heartbeats():
     if not load_config().get('settings', {}).get('demo_mode_enabled', False): return
     now=utcnow().isoformat(); hb=SHARED_ROOT / HEARTBEAT_DIRECTORY
     _atomic_json(hb/'machines'/'DEMO-PC.json', {'timestamp': now, 'alive': True})
-    _atomic_json(
-        hb / "stations" / "DEMO_SIMULATOR.json",
-        {
-            "station_id": "DEMO_SIMULATOR",
-            "machine_id": "DEMO-PC",
-            "timestamp": now,
-            "alive": True,
-            "state": "online",
-        },
-    )
     for station_id in ("DEMO_SIMULATOR", "DEMO_SIMULATOR_A", "DEMO_SIMULATOR_B"):
         _atomic_json(
             hb / "stations" / f"{station_id}.json",
