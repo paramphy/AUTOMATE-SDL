@@ -199,7 +199,7 @@ def build_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
         if not station_id or not isinstance(station_config, dict):
             raise ValueError(f"No configured Station route for characterization technique '{technique}'. Add its STATION_ID to routes and stations in orchestration_config.yaml.")
         machine = str(station_config.get("machine_id") or station_id)
-        params={k:v for k,v in item.items() if k not in ('technique','enabled', 'machine_id', 'experiment_name', 'experiment_type', 'sample_id', 'operator_instructions', 'instrument_id')}
+        params={k:v for k,v in item.items() if k not in ('technique','enabled', 'machine_id', 'station_id', 'experiment_name', 'experiment_type', 'sample_id', 'operator_instructions', 'instrument_id')}
         if key in ('thorcam', 'thorlabs_camera'):
             # ThorCam captures RGB images; its station consumes exposure_ms and gain.
             params.setdefault('exposure_ms', 500.0)
@@ -1053,6 +1053,7 @@ def _create_next_task(db: Session, exp: Experiment):
             waiting_task.status == "waiting_for_station"
             and _station_is_ready(
                 db,
+                _task_station_id(waiting_task),
                 waiting_task.machine.machine_id if waiting_task.machine else "",
                 waiting_task.instrument_id,
             )
