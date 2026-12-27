@@ -56,7 +56,9 @@ def _station_is_available(db: Session, station_id: str, machine_id: int) -> bool
     """A Station owns one instrument and can execute only one task at a time."""
     active_tasks = db.query(Task).filter(Task.status.in_(ACTIVE_TASK_STATUSES)).all()
     for active in active_tasks:
-        if active.station_id and _normal(str(active.station_id)) == _normal(station_id):
+        if station_id and active.station_id and _normal(str(active.station_id)) == _normal(str(station_id)):
+            return False
+        if not station_id and (active.machine_id is None or active.machine_id == machine_id):
             return False
         if not active.station_id and (active.machine_id is None or active.machine_id == machine_id):
             return False
