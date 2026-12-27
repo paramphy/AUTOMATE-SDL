@@ -206,7 +206,7 @@ def test_mark_failed_accepts_recoverable_tasks_when_heartbeat_reports_other_task
             "current_task_id": None,
         }))
 
-        inbox = tmp_path / "instructions" / "TEST-PC"
+        inbox = tmp_path / "instructions" / "THORCAM"
         inbox.mkdir(parents=True)
         instruction = inbox / "task-recovery-test.json"
         instruction.write_text('{"task_id":"task-recovery-test"}')
@@ -413,8 +413,9 @@ characterization:
     enabled: true
 """
 
-    with pytest.raises(ValueError, match="No configured Station route"):
-        orchestration.parse_experiment_yaml(source)
+    _, steps = orchestration.parse_experiment_yaml(source)
+    with pytest.raises(ValueError, match="No configured Station matches workflow step"):
+        orchestration.validate_step_stations(steps)
 
 
 @pytest.mark.parametrize("retry_path", ["campaign", "standalone"])
