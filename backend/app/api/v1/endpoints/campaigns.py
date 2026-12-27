@@ -80,6 +80,7 @@ def _experiment_payload(exp: Experiment, db: Session):
             "operation": t.operation or t.task_type, "status": t.status,
             "machine_id": t.machine.machine_id if t.machine else None,
             "machine_name": t.machine.name if t.machine else None,
+            "station_id": t.station_id,
             "destination": t.destination,
             "error": output_conflict_message(t) or t.error,
             "output_conflict": is_output_conflict_task(t),
