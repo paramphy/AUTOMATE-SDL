@@ -26,8 +26,13 @@ def test_repeated_thorcam_step_resolves_instrument_from_canonical_technique(monk
 
     config = {
         "stations": {
-            "SULFURIZATION-PC": {
-                "instruments": ["SULFURIZATION", "THORCAM"],
+            "SULFURIZATION": {
+                "machine_id": "SULFURIZATION-PC",
+                "instruments": ["SULFURIZATION"],
+            },
+            "THORCAM": {
+                "machine_id": "SULFURIZATION-PC",
+                "instruments": ["THORCAM"],
             }
         }
     }
@@ -37,6 +42,7 @@ def test_repeated_thorcam_step_resolves_instrument_from_canonical_technique(monk
         "step_id": "THORLABS_CAMERA_02",
         "operation": "camera.capture",
         "machine_id": "SULFURIZATION-PC",
+        "station_id": "THORCAM",
     }
     assert orchestration._resolve_step_instrument(step) == "THORCAM"
 
