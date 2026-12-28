@@ -1,0 +1,39 @@
+site_name: AUTOMATE SDL Documentation
+site_url: https://paramphy.github.io/AUTOMATE-SDL/
+site_description: User and technical documentation for the AUTOMATE SDL laboratory orchestration system.
+repo_name: paramphy/AUTOMATE-SDL
+repo_url: https://github.com/paramphy/AUTOMATE-SDL
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - pymdownx.details
+  - pymdownx.superfences
+
+nav:
+  - Home: index.md
+  - User guide:
+      - Getting started: GETTING_STARTED.md
+      - Campaign operation: campaigns.md
+  - Installation and setup:
+      - Installation and upgrades: installation.md
+      - Adding a station: https://github.com/paramphy/AUTOMATE-SDL/blob/docs/adding-new-station/docs/ADDING_A_STATION.md
+      - Station agent reference: station-agent.md
+      - Windows background operation: windows-deployment.md
+  - System:
+      - Architecture: architecture.md
+      - Troubleshooting: troubleshooting.md
+  - Reference:
+      - Detailed technical reference: technical-reference.md
+      - Release notes v0.4.7: release-notes-v0.4.7.md

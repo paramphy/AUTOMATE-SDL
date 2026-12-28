@@ -1,6 +1,6 @@
-# Run SDL Control Center in the background on Windows
+# Run AUTOMATE SDL in the Background on Windows
 
-This adds a small launcher around the existing v0.4.7 application. It does not change the backend, database, orchestration, station protocol, or agent code.
+This guide explains how to run the existing Control Center using the repository's Windows launcher scripts. It does not change the backend, database, orchestration, station protocol, or station-agent code.
 
 ## One-time setup
 

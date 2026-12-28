@@ -1,4 +1,6 @@
-# v0.4.7 — Complete workflow visualization
+# Release notes: v0.4.7
+
+Historical release notes for v0.4.7. The current repository README identifies the application as version 0.5.0.
 
 - The experiment API now includes `planned_steps`, derived read-only from each experiment's stored source YAML.
 - The workflow diagram renders every planned step from start to finish, including steps that have not yet been issued to a station.
