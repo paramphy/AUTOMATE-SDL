@@ -20,7 +20,7 @@ At the top of the station file, set:
 ```python
 MACHINE_ID = "MY-INSTRUMENT-PC"
 STATION_ID = "MY_INSTRUMENT"
-SHARED_FOLDER = Path(r"\\\\server\\shared\\Orchestration")
+SHARED_FOLDER = Path(r"\\server\shared\Orchestration")
 ```
 
 - `MACHINE_ID` identifies the physical computer.
