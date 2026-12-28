@@ -66,4 +66,4 @@ This page is a status overview; it is not a file browser. Check the experiment's
 - Do not manually edit generated progress files or delete shared-folder task files.
 - When in doubt, contact the person responsible for the instrument before retrying or intervening.
 
-For installation, configuration, detailed control behaviour, and troubleshooting, see the [main README](../README.md).
+For installation and upgrades, see [Installation](installation.md). For campaign controls, see [Campaign operation](campaigns.md), and for common issues see [Troubleshooting](troubleshooting.md).
