@@ -12,7 +12,7 @@ on:
       - ".github/workflows/docs.yml"
   push:
     branches:
-      - main
+      - "**"
     paths:
       - "docs/**"
       - "mkdocs.yml"
