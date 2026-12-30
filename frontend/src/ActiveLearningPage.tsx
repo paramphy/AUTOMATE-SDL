@@ -50,7 +50,7 @@ function MetricCard({
       </div>
       <div className="al-meter"><span style={{ width: String(bar) + '%' }} /></div>
       <small className="al-muted">
-        {reduction === undefined ? 'Baseline not established' : \`\${(reduction * 100).toFixed(1)}% change from baseline\`}
+        {reduction === undefined ? 'Baseline not established' : (reduction * 100).toFixed(1) + '% change from baseline'}
       </small>
     </div>
   )
@@ -91,7 +91,7 @@ export function ActiveLearningPage() {
       setNotice(result.message)
       await refresh()
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : \`Could not \${action} active learning.\`)
+      setError(reason instanceof Error ? reason.message : 'Could not ' + action + ' active learning.')
     } finally {
       setBusy('')
     }
