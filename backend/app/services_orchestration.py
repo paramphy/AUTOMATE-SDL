@@ -1186,6 +1186,8 @@ def _replenish_campaign_batch(
     batch_size = int(index_document.get("batch_size") or 10)
     if batch_size < 1:
         raise ValueError("experiment_index.yaml batch_size must be positive.")
+    if not isinstance(index_document.get("converged", False), bool):
+        raise ValueError("experiment_index.yaml converged must be a YAML boolean.")
     selected_indices = selected_candidate_indices(index_document)
     candidates = index_document.get("candidates") or []
     candidate_by_index = {
