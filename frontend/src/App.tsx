@@ -4,6 +4,7 @@ import {Link,NavLink,Route,Routes,useLocation} from 'react-router-dom'
 import {Activity,AlertCircle,ArrowRight,Boxes,CheckCircle2,ChevronLeft,ChevronRight,Clock,Cpu,Database,FlaskConical,Gauge,LayoutDashboard,LoaderCircle,Menu,Pause,Play,RefreshCw,RotateCcw,Settings,SkipForward,Square,Upload} from 'lucide-react'
 import {api} from './api'
 import {DataPage,SettingsPage} from './WorkspacePages'
+import {ActiveLearningPage} from './ActiveLearningPage'
 import type {Campaign,CampaignExperimentsPage,CampaignFolder,Experiment,Health,Instrument,Machine,PlannedStep,SessionUser,Task} from './types'
 
 const PAGE_SIZE=10
@@ -19,7 +20,7 @@ type OutputConflictPrompt = {
  error:string
 }
 
-const nav=[['/','Dashboard',LayoutDashboard],['/campaigns','Campaigns',FlaskConical],['/experiments','Experiments',Activity],['/machines','Machines',Cpu],['/instruments','Instruments',Boxes],['/tasks','Tasks & Queue',Gauge],['/data','Data',Database],['/settings','Settings',Settings]] as const
+const nav=[['/','Dashboard',LayoutDashboard],['/campaigns','Campaigns',FlaskConical],['/active-learning','Active Learning',Gauge],['/experiments','Experiments',Activity],['/machines','Machines',Cpu],['/instruments','Instruments',Boxes],['/tasks','Tasks & Queue',Gauge],['/data','Data',Database],['/settings','Settings',Settings]] as const
 const normalized=(value?:string|null)=>String(value||'unknown').trim().toLowerCase().replace(/[- ]/g,'_')
 const niceStatus=(value?:string|null)=>normalized(value).replace(/_/g,' ')
 const heartbeat=(value?:string|null)=>{if(!value)return'No heartbeat received';const date=new Date(value);return Number.isNaN(date.getTime())?'Invalid timestamp':date.toLocaleString()}
@@ -569,6 +570,7 @@ function WorkspaceApp({user,onLogout}:{user:SessionUser;onLogout:()=>void}){
        <section className="panel"><table><thead><tr><th>Task</th><th>Experiment</th><th>Station</th><th>Operation</th><th>Status</th><th>Created</th><th>Recovery</th></tr></thead><tbody>{tasks.map(t=><tr key={t.task_id}><td><b>{t.task_id}</b><small>{t.name}</small></td><td>{t.experiment_id||'—'}</td><td>{t.machine_id||'—'}<small>{t.station_id||'Station unknown'}</small></td><td>{t.operation||'—'}</td><td><Pill value={niceStatus(t.status)}/></td><td>{heartbeat(t.created_at)}</td><td>{['pending','waiting_for_operator','running'].includes(normalized(t.status))?<button className="action danger" disabled={busyAction===t.task_id+':mark-failed'} onClick={()=>void markTaskFailed(t.task_id)}>{busyAction===t.task_id+':mark-failed'?'Updating…':'Mark failed'}</button>:'—'}</td></tr>)}</tbody></table>{!tasks.length&&<Empty>No tasks have been issued.</Empty>}</section>
       </>}/>
       <Route path="/data" element={<DataPage/>}/>
+      <Route path="/active-learning" element={<ActiveLearningPage/>}/>
       <Route path="/settings" element={<SettingsPage/>}/>
       <Route path="*" element={<div className="panel placeholder"><Settings/><h2>{title}</h2><p>This section is not connected in this release.</p></div>}/>
      </Routes>
