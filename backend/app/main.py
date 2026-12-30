@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.endpoints import (
     auth,
+    active_learning,
     campaigns,
     data,
     demo,
@@ -86,6 +87,12 @@ async def record_authenticated_actions(request: Request, call_next):
 
 app.include_router(health.router, prefix="/api/v1/health", tags=["Health"])
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
+app.include_router(
+    active_learning.router,
+    prefix="/api/v1/active-learning",
+    tags=["Active learning"],
+    dependencies=[Depends(get_current_user)],
+)
 app.include_router(
     machines.router,
     prefix="/api/v1/machines",
