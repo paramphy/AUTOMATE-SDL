@@ -10,6 +10,8 @@ if (-not (Test-Path $Python)) {
 }
 
 & $Python -m pip install --upgrade pip setuptools wheel
+# Install CPU PyTorch explicitly; no CUDA/GPU is required for the first version.
+& $Python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 & $Python -m pip install -r (Join-Path $BackendDir 'requirements-active-learning.txt')
 & $Python -m pip check
 
