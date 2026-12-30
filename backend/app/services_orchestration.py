@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json, uuid, os, logging, re
+import json, uuid, os, logging, re, hashlib
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any
