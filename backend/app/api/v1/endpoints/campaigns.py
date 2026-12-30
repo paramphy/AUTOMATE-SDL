@@ -26,6 +26,7 @@ from app.services_orchestration import (
     utcnow,
 )
 from app.core.config import APP_CONFIG, OUTPUT_DIRECTORY
+from app.campaign_batch import BATCH_SIZE, initialize_campaign_batch
 
 router = APIRouter()
 
@@ -100,20 +101,25 @@ def serialize_campaign(campaign: Campaign, db: Session):
         .all()
     )
     total = sum(status_counts.values())
+    try:
+        candidate_total = len(json.loads(campaign.execution_order or "[]"))
+    except (TypeError, ValueError):
+        candidate_total = total
+    terminal_count = (
+        status_counts.get("completed", 0)
+        + status_counts.get("skipped", 0)
+        + status_counts.get("stopped", 0)
+        + status_counts.get("aborted", 0)
+    )
     counts = {
-        "total": total,
+        "total": candidate_total,
+        "loaded": total,
         "completed": status_counts.get("completed", 0),
         "running": status_counts.get("running", 0),
         "failed": status_counts.get("needs_attention", 0),
         "skipped": status_counts.get("skipped", 0),
         "stopped": status_counts.get("stopped", 0) + status_counts.get("aborted", 0),
-        "remaining": (
-            total
-            - status_counts.get("completed", 0)
-            - status_counts.get("skipped", 0)
-            - status_counts.get("stopped", 0)
-            - status_counts.get("aborted", 0)
-        ),
+        "remaining": max(0, candidate_total - terminal_count),
     }
     current = None
     current_failure = None
@@ -657,6 +663,17 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
             original_root.rename(backup_root)
             moved_roots.append((original_root, backup_root))
 
+        # The batch hand-off lives with this campaign run's data, keeping
+        # reruns independent while leaving the Campaign Manager source untouched.
+        initialize_campaign_batch(
+            data_root=campaign_data_root,
+            source_campaign_folder=folder,
+            campaign_id=execution_campaign_id,
+            source_campaign_id=source_campaign_id,
+            prepared=prepared_with_roots,
+            batch_size=BATCH_SIZE,
+        )
+
         campaign = Campaign(
             campaign_id=execution_campaign_id,
             source_campaign_id=source_campaign_id,
@@ -670,7 +687,9 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
         )
         db.add(campaign)
         db.flush()
-        for runtime_id, source_id, experiment_name, source_yaml, order, source_path, data_root in prepared_with_roots:
+        # Import only the initial execution window. The complete candidate pool
+        # remains represented by the source YAML files and experiment_index.yaml.
+        for runtime_id, source_id, experiment_name, source_yaml, order, source_path, data_root in prepared_with_roots[:BATCH_SIZE]:
             db.add(Experiment(
                 experiment_id=runtime_id,
                 source_experiment_id=source_id,
@@ -689,6 +708,16 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
         return serialize_campaign(campaign, db)
     except Exception as exc:
         db.rollback()
+        # These files belong only to the failed run import. Do not leave a
+        # seemingly valid selection hand-off that has no matching DB campaign.
+        for artifact in (
+            campaign_data_root / "experiment_index.yaml",
+            campaign_data_root / "experimental_data.csv",
+        ):
+            try:
+                artifact.unlink(missing_ok=True)
+            except OSError:
+                pass
         for original_root, backup_root in reversed(moved_roots):
             try:
                 if backup_root.exists() and not original_root.exists():
