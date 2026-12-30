@@ -1197,6 +1197,12 @@ def _replenish_campaign_batch(
     }
     if len(candidate_by_index) != len(candidates):
         raise ValueError("experiment_index.yaml contains an invalid candidate index mapping.")
+    candidate_ids = [
+        str(item.get("experiment_id") or "").strip()
+        for item in candidate_by_index.values()
+    ]
+    if any(not item for item in candidate_ids) or len(set(candidate_ids)) != len(candidate_ids):
+        raise ValueError("experiment_index.yaml contains missing or duplicate candidate experiment IDs.")
 
     loaded_orders = {int(exp.campaign_order) for exp in ordered if exp.campaign_order is not None}
     active_count = sum(
