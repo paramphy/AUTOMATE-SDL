@@ -27,6 +27,7 @@ export type ActiveLearningOutcomeStatus = {
 export type ActiveLearningRecommendation = {
   candidate_id: string
   iteration: number | null
+  batch_order?: number | null
   recommendation_status: string
   combined_acquisition_score: number | null
   parameters: Record<string, number | null>
