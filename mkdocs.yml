@@ -26,6 +26,7 @@ nav:
   - User guide:
       - Getting started: GETTING_STARTED.md
       - Campaign operation: campaigns.md
+      - Active learning: active-learning.md
   - Installation and setup:
       - Installation and upgrades: installation.md
       - Adding a station: https://github.com/paramphy/AUTOMATE-SDL/blob/docs/adding-new-station/docs/ADDING_A_STATION.md
