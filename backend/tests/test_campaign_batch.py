@@ -148,7 +148,8 @@ def test_campaign_import_loads_only_initial_ten_candidates(tmp_path, monkeypatch
 
         assert len(experiments) == 10
         assert [item.campaign_order for item in experiments] == list(range(1, 11))
-        assert result["counts"]["total"] == 12
+        assert result["counts"]["total"] == 10
+        assert result["counts"]["candidate_total"] == 12
         assert result["counts"]["loaded"] == 10
         assert index["selected_indices"] == list(range(1, 11))
         assert index["converged"] is False
