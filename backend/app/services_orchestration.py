@@ -1313,7 +1313,9 @@ def orchestration_tick():
                     db.flush()
                 except Exception as exc:
                     logging.exception("Could not replenish rolling batch for campaign %s", campaign.campaign_id)
-                    campaign.status = "needs_attention"
+                    # A malformed or temporarily unavailable hand-off is
+                    # recoverable by correcting the YAML and resuming the campaign.
+                    campaign.status = "paused"
                     campaign.stop_reason = f"Rolling batch selection error: {exc}"
                     _select_campaign_current(campaign, ordered)
                     campaign_experiment_ids.update(item.id for item in ordered)
