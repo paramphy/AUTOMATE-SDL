@@ -72,6 +72,12 @@ The frontend sends only the campaign folder ID. The backend resolves it beneath 
 
 The orchestrator remains a workflow coordinator; it does not select scientific parameters or directly control instrument hardware.
 
+## Active learning (separate optional environment)
+
+The Control Center includes a small file-driven Active Learning page. It uses Ax to record trials and BoTorch to fit Gaussian Processes and rank unmeasured candidates by uncertainty reduction. It is separate from campaign execution and never dispatches experiments to stations.
+
+See [Active learning](../docs/active-learning.md) for the CSV contract, setup, controls, and operation. Install its dependencies in the separate environment with `setup-active-learning.ps1`; do not add `requirements-active-learning.txt` to the main backend installation.
+
 ## Data and station protocol
 
 Station agents continue to communicate only through shared-folder instruction, status, and heartbeat files. They do not access the Control Center API or SQLite database.
