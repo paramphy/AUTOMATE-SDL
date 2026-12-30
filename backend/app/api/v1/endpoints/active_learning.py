@@ -152,13 +152,16 @@ def _candidate_file_summary() -> dict[str, Any]:
         completed = running = failed = 0
         for row in rows:
             state = str(row.get(EXPERIMENT_STATUS_COLUMN) or "").strip().upper()
+            all_outcomes_present = all(
+                str(row.get(name) or "").strip() != ""
+                for name in OUTCOME_COLUMNS
+            )
             if EXPERIMENT_STATUS_COLUMN in headers:
                 is_completed = state in {"COMPLETED", "COMPLETE", "DONE", "FINISHED", "MEASURED"}
+                if not state and all_outcomes_present:
+                    is_completed = True
             else:
-                is_completed = all(
-                    str(row.get(name) or "").strip() != ""
-                    for name in OUTCOME_COLUMNS
-                )
+                is_completed = all_outcomes_present
             if is_completed:
                 completed += 1
             elif state in {"RUNNING", "IN_PROGRESS", "IN PROGRESS"}:
