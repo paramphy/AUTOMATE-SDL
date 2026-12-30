@@ -50,6 +50,21 @@ STATUS_DIRECTORY = PATHS.get("status_directory", "status")
 HEARTBEAT_DIRECTORY = PATHS.get("heartbeat_directory", "heartbeat")
 OUTPUT_DIRECTORY = PATHS.get("output_directory", "data")
 
+# Active learning uses its own lightweight file workspace and a separate Python
+# environment so Ax/BoTorch do not become dependencies of the orchestration API.
+ACTIVE_LEARNING_SETTINGS = APP_CONFIG.get("active_learning", {}) or {}
+if not isinstance(ACTIVE_LEARNING_SETTINGS, dict):
+    raise ValueError("active_learning configuration must be a YAML mapping.")
+ACTIVE_LEARNING_DIR = _local_path(
+    ACTIVE_LEARNING_SETTINGS.get("directory", "data/active_learning")
+)
+ACTIVE_LEARNING_DIR.mkdir(parents=True, exist_ok=True)
+ACTIVE_LEARNING_PYTHON = str(
+    ACTIVE_LEARNING_SETTINGS.get(
+        "python_executable", ".venv-active-learning/Scripts/python.exe"
+    )
+).strip()
+
 HEARTBEAT_STALE_SECONDS = int(SETTINGS.get("heartbeat_stale_seconds", 45))
 HEARTBEAT_FUTURE_TOLERANCE_SECONDS = max(0, int(SETTINGS.get("heartbeat_future_tolerance_seconds", 5)))
 MONITOR_INTERVAL_SECONDS = float(SETTINGS.get("monitor_interval_seconds", 2))
