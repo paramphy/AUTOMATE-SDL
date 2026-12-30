@@ -416,7 +416,7 @@ Set `paths.campaigns_root` to the parent directory containing these campaign fol
 
 Previously imported folders remain selectable. Every import creates an execution run with its own campaign run ID. The source Campaign Manager ID is retained as `source_campaign_id`, and the run number is displayed in the Control Center.
 
-The backend reads the campaign master and imports the experiments listed in `experiments/generation_manifest.yaml`, in manifest order. It validates the referenced setup files and identifiers before saving campaign records. Import does not regenerate experiments or modify the Campaign Manager source files.
+The backend reads the campaign master and validates the candidate experiments listed in `experiments/generation_manifest.yaml`, in manifest order. For a new rolling-batch campaign, only the initial ten selected experiments are saved as execution records; the complete candidate mapping and parameter table are written to the campaign run's `experiment_index.yaml` and `experimental_data.csv`. Later selections are imported by the orchestrator as execution slots become available. Import does not regenerate experiments or modify the Campaign Manager source files.
 
 ### Output policies
 
@@ -446,6 +446,34 @@ The Experiments page initially shows 10 records per page. Pagination changes onl
 Campaign Manager source IDs such as `EXP_0001` can repeat across campaigns. AUTOMATE SDL retains the source ID for display and uses a campaign-scoped runtime experiment ID internally to avoid database and task collisions.
 
 ---
+
+
+### Rolling batches and active-learning hand-off
+
+Campaign execution uses a rolling window of **10 selected, unfinished experiments**. The full candidate pool remains in the Campaign Manager source folder, but only the initial ten candidates are imported into SQLite. Later candidates are imported only when the active-learning process appends their 1-based candidate indices to the run's selection file.
+
+Each campaign execution data folder contains:
+
+- `experiment_index.yaml`: selection hand-off and stable candidate-index mapping.
+- `experimental_data.csv`: one row per candidate, with the candidate's experiment ID, name, expected data path, and flattened input parameters from its experiment YAML.
+
+The initial `experiment_index.yaml` contains `selected_indices: [1, ..., 10]` and `converged: false`. Candidate indices refer to the order in `generation_manifest.yaml` and are 1-based. The `candidates` section records the corresponding source experiment ID and relative setup-file path so the mapping remains explicit.
+
+**External active-learning file contract**
+
+1. Read `experimental_data.csv` and `experiment_index.yaml`.
+2. After using new experimental results, append the next recommended candidate index to `selected_indices`. This list is append-only: preserve all existing values, do not remove or reorder them, and never append a duplicate or an index outside `1..total_candidates`.
+3. Set `converged: true` when the active-learning algorithm has met its own stopping criterion. Do not set it merely because the current batch has finished.
+4. Write the YAML through a temporary file followed by an atomic replacement. The active-learning process is the only writer of the index file after import; AUTOMATE-SDL reads it and does not overwrite selector updates.
+
+The orchestrator compares the selected indices with the experiments already imported into SQLite. It imports enough newly selected candidates to keep at most ten selected, unfinished experiments in the execution window. Completion of one experiment frees a slot; if a new index is already available, it is imported on the next orchestration cycle. If no new index has been supplied, the campaign remains running and waits. If the index file is malformed or a selected candidate cannot be loaded, the campaign pauses with a recorded error; correct the file and resume the campaign. The orchestrator does not choose candidates itself.
+
+The CSV is initialized with candidate inputs for the complete design space. The external results/analysis workflow adds measured-result columns and fills the appropriate row, matching by `experiment_id` (or `candidate_index`). It should preserve the existing candidate and parameter columns and use a temporary file plus atomic replacement when updating the CSV. AUTOMATE-SDL does not interpret raw measurements, calculate scientific results, train models, minimize uncertainty, or determine convergence.
+
+When `converged` becomes true, any candidates already appended to `selected_indices` are still eligible for import and execution. The campaign becomes completed only after all selected candidates have reached terminal states. Candidates never selected by the algorithm are not executed.
+
+The index and CSV are stored in the **campaign run's data folder**, not the Campaign Manager source folder. This keeps independent campaign runs and their selection histories separate. The batch window is currently fixed at ten; ordinary experiment and station task protocols are unchanged.
+
 
 ## 8. Demo simulator
 

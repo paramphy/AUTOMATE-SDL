@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json, uuid, os, logging, re
+import json, uuid, os, logging, re, hashlib
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any
@@ -8,6 +8,11 @@ from sqlalchemy.orm import Session
 from app.core.config import (APP_CONFIG, SHARED_ROOT, HEARTBEAT_STALE_SECONDS, HEARTBEAT_FUTURE_TOLERANCE_SECONDS, MONITOR_INTERVAL_SECONDS, INSTRUCTION_DIRECTORY, STATUS_DIRECTORY, HEARTBEAT_DIRECTORY, EXPERIMENTS_DIRECTORY, OUTPUT_DIRECTORY)
 from app.database.session import SessionLocal
 from app.models import Campaign, Experiment, Task, TaskEvent, Machine, Instrument
+from app.campaign_batch import (
+    TERMINAL_EXPERIMENT_STATUSES,
+    read_campaign_batch_index,
+    selected_candidate_indices,
+)
 
 
 def utcnow(): return datetime.now(timezone.utc)
@@ -1153,6 +1158,130 @@ def _campaign_failed_experiment(db: Session, ordered: list[Experiment]):
     return None
 
 
+
+def _replenish_campaign_batch(
+    db: Session,
+    campaign: Campaign,
+    ordered: list[Experiment],
+) -> tuple[list[Experiment], dict[str, Any] | None]:
+    """Load selector-approved candidates until the rolling window reaches its limit.
+
+    The active-learning process owns experiment_index.yaml. It appends candidate
+    indices to selected_indices and sets converged=true when it has finished.
+    SQLite remains authoritative for which selected candidates have been imported
+    and for their execution status.
+    """
+    if not ordered or not campaign.yaml_path:
+        return ordered, None
+
+    campaign_data_root = Path(ordered[0].data_path).parent if ordered[0].data_path else None
+    if campaign_data_root is None:
+        return ordered, None
+    index_document = read_campaign_batch_index(campaign_data_root)
+    if index_document is None:
+        return ordered, None
+    if str(index_document.get("campaign_id") or "") != campaign.campaign_id:
+        raise ValueError("experiment_index.yaml belongs to a different campaign execution run.")
+
+    batch_size = int(index_document.get("batch_size") or 10)
+    if batch_size < 1:
+        raise ValueError("experiment_index.yaml batch_size must be positive.")
+    if not isinstance(index_document.get("converged", False), bool):
+        raise ValueError("experiment_index.yaml converged must be a YAML boolean.")
+    selected_indices = selected_candidate_indices(index_document)
+    candidates = index_document.get("candidates") or []
+    candidate_by_index = {
+        int(item["index"]): item
+        for item in candidates
+        if isinstance(item, dict) and str(item.get("index", "")).isdigit()
+    }
+    if len(candidate_by_index) != len(candidates):
+        raise ValueError("experiment_index.yaml contains an invalid candidate index mapping.")
+    candidate_ids = [
+        str(item.get("experiment_id") or "").strip()
+        for item in candidate_by_index.values()
+    ]
+    if any(not item for item in candidate_ids) or len(set(candidate_ids)) != len(candidate_ids):
+        raise ValueError("experiment_index.yaml contains missing or duplicate candidate experiment IDs.")
+
+    loaded_orders = {int(exp.campaign_order) for exp in ordered if exp.campaign_order is not None}
+    active_count = sum(
+        1 for exp in ordered
+        if exp.status not in TERMINAL_EXPERIMENT_STATUSES
+    )
+    available_slots = max(0, batch_size - active_count)
+    if available_slots == 0:
+        return ordered, index_document
+
+    source_campaign_folder = Path(campaign.yaml_path).resolve().parent
+    campaign_data_root = campaign_data_root.resolve()
+    runtime_suffix = hashlib.sha256(campaign.campaign_id.encode("utf-8")).hexdigest()[:12]
+
+    for candidate_index in selected_indices:
+        if available_slots <= 0:
+            break
+        if candidate_index in loaded_orders:
+            continue
+        candidate = candidate_by_index.get(candidate_index)
+        if candidate is None:
+            raise ValueError(f"Candidate index {candidate_index} is missing from experiment_index.yaml.")
+
+        source_id = str(candidate.get("experiment_id") or "").strip()
+        experiment_name = str(candidate.get("experiment_name") or source_id).strip()
+        relative_setup = Path(str(candidate.get("setup_path") or ""))
+        if not source_id or relative_setup.is_absolute() or any(
+            part in {"", ".", ".."} for part in relative_setup.parts
+        ):
+            raise ValueError(f"Candidate {candidate_index} has an unsafe setup path or missing ID.")
+        source_path = (source_campaign_folder / relative_setup).resolve()
+        if source_campaign_folder not in source_path.parents or not source_path.is_file():
+            raise ValueError(f"Candidate setup file is missing or outside the campaign: {relative_setup}")
+
+        source_yaml = source_path.read_text(encoding="utf-8")
+        document, steps = parse_experiment_yaml(source_yaml)
+        if str(document.get("experiment_id") or "").strip() != source_id:
+            raise ValueError(f"Candidate index {candidate_index} no longer matches its setup YAML.")
+        validate_step_stations(steps)
+        yaml_name = str(document.get("experiment_name") or document.get("name") or source_id).strip()
+        if yaml_name and experiment_name and yaml_name != experiment_name:
+            raise ValueError(f"Candidate name changed for experiment {source_id}.")
+
+        runtime_id = f"{source_id}__{runtime_suffix}"
+        existing = db.query(Experiment).filter_by(experiment_id=runtime_id).first()
+        if existing is not None:
+            if existing.campaign_id != campaign.id:
+                raise ValueError(f"Runtime experiment ID is already used by another campaign: {runtime_id}")
+            loaded_orders.add(candidate_index)
+            continue
+
+        data_folder = safe_data_folder_name(experiment_name, source_id)
+        data_path = (campaign_data_root / data_folder).resolve()
+        if data_path.parent != campaign_data_root:
+            raise ValueError(f"Candidate data folder escapes its campaign root: {data_path}")
+
+        experiment = Experiment(
+            experiment_id=runtime_id,
+            source_experiment_id=source_id,
+            name=experiment_name,
+            campaign_id=campaign.id,
+            campaign_order=candidate_index,
+            status="queued",
+            source_yaml=source_yaml,
+            source_path=str(source_path),
+            data_path=str(data_path),
+            control_command="run",
+            current_step_index=0,
+        )
+        db.add(experiment)
+        db.flush()
+        ordered.append(experiment)
+        loaded_orders.add(candidate_index)
+        available_slots -= 1
+
+    ordered.sort(key=lambda item: int(item.campaign_order or 0))
+    return ordered, index_document
+
+
 def orchestration_tick():
     _refresh_demo_heartbeats()
     db=SessionLocal()
@@ -1177,6 +1306,20 @@ def orchestration_tick():
                 .order_by(Experiment.campaign_order)
                 .all()
             )
+            batch_index = None
+            if campaign.status == "running":
+                try:
+                    ordered, batch_index = _replenish_campaign_batch(db, campaign, ordered)
+                    db.flush()
+                except Exception as exc:
+                    logging.exception("Could not replenish rolling batch for campaign %s", campaign.campaign_id)
+                    # A malformed or temporarily unavailable hand-off is
+                    # recoverable by correcting the YAML and resuming the campaign.
+                    campaign.status = "paused"
+                    campaign.stop_reason = f"Rolling batch selection error: {exc}"
+                    _select_campaign_current(campaign, ordered)
+                    campaign_experiment_ids.update(item.id for item in ordered)
+                    continue
             campaign_experiment_ids.update(item.id for item in ordered)
 
             # A paused campaign continues monitoring already-issued station tasks,
@@ -1211,9 +1354,16 @@ def orchestration_tick():
                 if campaign.status == 'needs_attention':
                     break
 
-            if all(exp.status in ('completed', 'skipped', 'stopped', 'aborted') for exp in ordered):
-                campaign.status = 'completed'
-                campaign.current_experiment_id = None
+            if all(exp.status in TERMINAL_EXPERIMENT_STATUSES for exp in ordered):
+                # A batch campaign remains alive while the selector is still
+                # exploring. It completes only after the selector explicitly
+                # declares convergence and every selected candidate is terminal.
+                if batch_index is not None and not bool(batch_index.get("converged", False)):
+                    campaign.status = "running"
+                    campaign.current_experiment_id = None
+                else:
+                    campaign.status = 'completed'
+                    campaign.current_experiment_id = None
             else:
                 _select_campaign_current(campaign, ordered)
 
