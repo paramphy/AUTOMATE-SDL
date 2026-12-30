@@ -416,7 +416,7 @@ Set `paths.campaigns_root` to the parent directory containing these campaign fol
 
 Previously imported folders remain selectable. Every import creates an execution run with its own campaign run ID. The source Campaign Manager ID is retained as `source_campaign_id`, and the run number is displayed in the Control Center.
 
-The backend reads the campaign master and imports the experiments listed in `experiments/generation_manifest.yaml`, in manifest order. It validates the referenced setup files and identifiers before saving campaign records. Import does not regenerate experiments or modify the Campaign Manager source files.
+The backend reads the campaign master and validates the candidate experiments listed in `experiments/generation_manifest.yaml`, in manifest order. For a new rolling-batch campaign, only the initial ten selected experiments are saved as execution records; the complete candidate mapping and parameter table are written to the campaign run's `experiment_index.yaml` and `experimental_data.csv`. Later selections are imported by the orchestrator as execution slots become available. Import does not regenerate experiments or modify the Campaign Manager source files.
 
 ### Output policies
 
