@@ -229,12 +229,18 @@ def _recent_recommendations(limit: int = 8) -> list[dict[str, Any]]:
     try:
         with RECOMMENDATION_FILE.open("r", encoding="utf-8-sig", newline="") as stream:
             rows = list(csv.DictReader(stream))
-        rows.reverse()
+        rows.sort(
+            key=lambda row: (
+                -(_safe_int(row.get("iteration")) or 0),
+                _safe_int(row.get("batch_order")) or 0,
+            )
+        )
         result = []
         for row in rows[:limit]:
             item: dict[str, Any] = {
                 "candidate_id": row.get(CANDIDATE_ID_COLUMN, ""),
                 "iteration": _safe_int(row.get("iteration")),
+                "batch_order": _safe_int(row.get("batch_order")),
                 "recommendation_status": row.get("recommendation_status", "RECOMMENDED"),
                 "combined_acquisition_score": _safe_float(
                     row.get("combined_acquisition_score")
