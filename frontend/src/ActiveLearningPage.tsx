@@ -159,7 +159,7 @@ export function ActiveLearningPage() {
         <div className="al-stat"><small>Candidate pool</small><strong>{candidate?.rows?.toLocaleString() ?? '—'}</strong><span>Available conditions</span></div>
         <div className="al-stat"><small>Completed</small><strong>{candidate?.completed?.toLocaleString() ?? counts?.completed ?? 0}</strong><span>Measured experiments</span></div>
         <div className="al-stat"><small>Awaiting results</small><strong>{counts?.awaiting_results ?? 0}</strong><span>Current recommendation batch</span></div>
-        <div className="al-stat"><small>Remaining</small><strong>{counts?.remaining?.toLocaleString() ?? '—'}</strong><span>Not yet measured or selected</span></div>
+        <div className="al-stat"><small>Remaining</small><strong>{counts?.remaining?.toLocaleString() ?? '—'}</strong><span>Available, not yet recommended</span></div>
       </div>
 
       <section className="al-card">
@@ -176,7 +176,7 @@ export function ActiveLearningPage() {
         {status?.convergence?.interpretation && <p className="al-muted al-convergence-note">{status.convergence.interpretation}</p>}
         {status?.last_error && <div className="al-inline-error"><AlertCircle size={14} />{status.last_error}</div>}
         <div className="al-controls">
-          <button className="action primary" disabled={!!busy || !candidate?.valid || !status?.engine_ready || (isRunning && state !== 'PAUSED')} onClick={() => void sendAction('start')}>
+          <button className="action primary" disabled={!!busy || !candidate?.valid || !status?.engine_ready || isRunning} onClick={() => void sendAction('start')}>
             <Play size={13} />{busy === 'start' ? 'Starting…' : 'Start'}
           </button>
           <button className="action" disabled={!!busy || !isRunning || state === 'PAUSED'} onClick={() => void sendAction('pause')}>
@@ -219,19 +219,20 @@ export function ActiveLearningPage() {
         </div>
         <div className="al-table-wrap">
           <table className="al-table">
-            <thead><tr><th>Candidate</th><th>Iteration</th><th>Cu fraction</th><th>Sulfurization (°C)</th><th>Acquisition score</th><th>Status</th></tr></thead>
+            <thead><tr><th>Candidate</th><th>Iteration</th><th>Batch order</th><th>Cu fraction</th><th>Sulfurization (°C)</th><th>Acquisition score</th><th>Status</th></tr></thead>
             <tbody>
               {recommendations.map((item) => (
                 <tr key={String(item.iteration) + '-' + item.candidate_id}>
                   <td><b>{item.candidate_id}</b></td>
                   <td>{item.iteration ?? '—'}</td>
+                  <td>{item.batch_order ?? '—'}</td>
                   <td>{formatNumber(item.parameters?.cu_fraction, 4)}</td>
                   <td>{formatNumber(item.parameters?.sulfurization_temp_C, 1)}</td>
                   <td>{formatNumber(item.combined_acquisition_score, 5)}</td>
                   <td><StatusPill value={item.recommendation_status} /></td>
                 </tr>
               ))}
-              {!recommendations.length && <tr><td colSpan={6} className="al-empty">No recommendations yet.</td></tr>}
+              {!recommendations.length && <tr><td colSpan={7} className="al-empty">No recommendations yet.</td></tr>}
             </tbody>
           </table>
         </div>
