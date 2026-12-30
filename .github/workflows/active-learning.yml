@@ -18,8 +18,11 @@ on:
 
 jobs:
   active-learning:
-    name: Ax and BoTorch CPU smoke tests
-    runs-on: ubuntu-latest
+    name: Ax and BoTorch CPU smoke tests (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
       PYTHONPATH: ${{ github.workspace }}/backend
