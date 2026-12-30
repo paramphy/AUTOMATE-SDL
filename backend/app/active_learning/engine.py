@@ -173,15 +173,18 @@ def read_candidate_pool() -> pd.DataFrame:
 
 
 def candidate_state(frame: pd.DataFrame) -> pd.Series:
+    all_outcomes_present = frame[OUTCOME_NAMES].notna().all(axis=1)
     if EXPERIMENT_STATUS_COLUMN in frame.columns:
-        return (
+        states = (
             frame[EXPERIMENT_STATUS_COLUMN]
             .fillna("")
             .astype(str)
             .str.strip()
             .str.upper()
         )
-    all_outcomes_present = frame[OUTCOME_NAMES].notna().all(axis=1)
+        # An empty status is inferred as completed only when all four outcomes
+        # are present. Explicit RUNNING / FAILED / SKIPPED states take priority.
+        return states.mask(states.eq("") & all_outcomes_present, "COMPLETED")
     return pd.Series(
         np.where(all_outcomes_present, "COMPLETED", "NOT_STARTED"),
         index=frame.index,
@@ -239,18 +242,16 @@ def reconcile_recommendations(
         if candidate_id not in candidate_by_id.index:
             continue
         row = candidate_by_id.loc[candidate_id]
-        if EXPERIMENT_STATUS_COLUMN in candidates.columns:
-            state = str(row.get(EXPERIMENT_STATUS_COLUMN) or "").strip().upper()
-            if state in COMPLETE_STATES:
-                updated.at[index, "recommendation_status"] = "COMPLETED"
-            elif state in RUNNING_STATES:
-                updated.at[index, "recommendation_status"] = "RUNNING"
-            elif state in FAILED_STATES:
-                updated.at[index, "recommendation_status"] = "FAILED"
-            elif state in SKIPPED_STATES:
-                updated.at[index, "recommendation_status"] = "SKIPPED"
-        elif row[OUTCOME_NAMES].notna().all():
+        candidate_position = int(candidate_by_id.index.get_loc(candidate_id))
+        state = candidate_state(candidates.loc[[candidate_position]]).iloc[0]
+        if state in COMPLETE_STATES:
             updated.at[index, "recommendation_status"] = "COMPLETED"
+        elif state in RUNNING_STATES:
+            updated.at[index, "recommendation_status"] = "RUNNING"
+        elif state in FAILED_STATES:
+            updated.at[index, "recommendation_status"] = "FAILED"
+        elif state in SKIPPED_STATES:
+            updated.at[index, "recommendation_status"] = "SKIPPED"
     return updated
 
 
@@ -301,7 +302,10 @@ def create_ax_ledger(candidates: pd.DataFrame) -> Client:
     client.configure_tracking_metrics(OUTCOME_NAMES)
 
     states = candidate_state(candidates)
-    completed_rows = candidates.loc[states.isin(COMPLETE_STATES)]
+    # Ax's ledger records fully measured trials. Outcome-specific GP models below
+    # can still use partial measurements from a completed experiment.
+    fully_measured = candidates[OUTCOME_NAMES].notna().all(axis=1)
+    completed_rows = candidates.loc[states.isin(COMPLETE_STATES) & fully_measured]
     for _, row in completed_rows.iterrows():
         parameters = {name: float(row[name]) for name in PARAMETER_NAMES}
         raw_data = {
@@ -468,7 +472,7 @@ def build_model_status(
     global_reduction = float(np.mean(reductions))
     history = list(previous.get("history") or [])
     record = {
-        "iteration": int(previous.get("iteration", 0)),
+        "iteration": int(previous.get("iteration", 0)) + 1,
         "completed_experiments": int(completed_count),
         "global_mean_posterior_sd_standardized": global_relative,
         "global_uncertainty_reduction_fraction": global_reduction,
