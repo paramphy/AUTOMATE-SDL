@@ -9,10 +9,8 @@ from __future__ import annotations
 
 import logging
 import os
-import sys
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -255,7 +253,6 @@ def reconcile_recommendations(
         candidate_id = str(recommendation[CANDIDATE_ID_COLUMN])
         if candidate_id not in candidate_by_id.index:
             continue
-        row = candidate_by_id.loc[candidate_id]
         candidate_position = int(candidate_by_id.index.get_loc(candidate_id))
         state = candidate_state(candidates.loc[[candidate_position]]).iloc[0]
         if state in COMPLETE_STATES:
@@ -434,7 +431,6 @@ def score_candidates(
         for metric in OUTCOME_NAMES
     }
     remaining = list(candidate_positions)
-    selected: list[int] = []
     rows: list[dict[str, float | int]] = []
     pending: torch.Tensor | None = None
 
@@ -461,7 +457,6 @@ def score_candidates(
         )
         best_local_index = int(np.argmax(combined))
         candidate_position = remaining.pop(best_local_index)
-        selected.append(candidate_position)
 
         record: dict[str, float | int] = {
             "candidate_position": candidate_position,
@@ -604,9 +599,16 @@ def run_cycle(previous_status: dict[str, Any]) -> dict[str, Any]:
                 recommendations[CANDIDATE_ID_COLUMN].nunique()
             ) if not recommendations.empty and CANDIDATE_ID_COLUMN in recommendations else 0,
             "awaiting_results": int(len(pending)),
-            "remaining": max(0, counts["remaining"] - int(
-                pending[CANDIDATE_ID_COLUMN].nunique()
-            )) if not pending.empty and CANDIDATE_ID_COLUMN in pending else counts["remaining"],
+            "remaining": max(
+                0,
+                counts["remaining"] - int(
+                    pending.loc[
+                        pending["recommendation_status"].astype(str).str.upper()
+                        == "RECOMMENDED",
+                        CANDIDATE_ID_COLUMN,
+                    ].nunique()
+                ),
+            ) if not pending.empty and CANDIDATE_ID_COLUMN in pending else counts["remaining"],
         },
         "files": {
             "candidate_pool": str(CANDIDATE_FILE),
