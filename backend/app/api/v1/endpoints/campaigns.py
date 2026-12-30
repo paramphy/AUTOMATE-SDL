@@ -102,7 +102,10 @@ def serialize_campaign(campaign: Campaign, db: Session):
     )
     total = sum(status_counts.values())
     try:
-        candidate_total = len(json.loads(campaign.execution_order or "[]"))
+        candidate_order = json.loads(campaign.execution_order or "[]")
+        candidate_total = len(candidate_order) if isinstance(candidate_order, list) else total
+        if candidate_total == 0:
+            candidate_total = total
     except (TypeError, ValueError):
         candidate_total = total
     terminal_count = (
