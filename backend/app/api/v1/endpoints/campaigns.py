@@ -112,14 +112,17 @@ def serialize_campaign(campaign: Campaign, db: Session):
         + status_counts.get("aborted", 0)
     )
     counts = {
-        "total": candidate_total,
+        # The execution progress UI reports imported/selected experiments.
+        # candidate_total is separate because most candidates may never run.
+        "total": total,
         "loaded": total,
+        "candidate_total": candidate_total,
         "completed": status_counts.get("completed", 0),
         "running": status_counts.get("running", 0),
         "failed": status_counts.get("needs_attention", 0),
         "skipped": status_counts.get("skipped", 0),
         "stopped": status_counts.get("stopped", 0) + status_counts.get("aborted", 0),
-        "remaining": max(0, candidate_total - terminal_count),
+        "remaining": max(0, total - terminal_count),
     }
     current = None
     current_failure = None
