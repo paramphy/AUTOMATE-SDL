@@ -17,6 +17,7 @@ Start here:
 
 - [Getting started](docs/GETTING_STARTED.md)
 - [Campaign operation](docs/campaigns.md)
+- [Active learning](docs/active-learning.md)
 - [Installation and upgrades](docs/installation.md)
 - [Windows background operation](docs/windows-deployment.md)
 - [Station agent reference](docs/station-agent.md)
@@ -28,7 +29,7 @@ The guide for [adding a new station](https://github.com/paramphy/AUTOMATE-SDL/bl
 
 | Directory | Contents |
 |---|---|
-| **backend/** | FastAPI backend, SQLite models, and orchestrator |
+| **backend/** | FastAPI backend, SQLite models, and orchestrator; optional isolated Ax/BoTorch active-learning worker |
 | **frontend/** | React + TypeScript Control Center |
 | **sdl_station_starter/** | Station templates and instrument station agents |
 | **docs/** | User, installation, operations, and technical documentation |
