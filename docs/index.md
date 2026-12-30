@@ -10,6 +10,7 @@ Use this site for day-to-day operation, installation, station setup, and system 
 |---|---|
 | Use the system for the first time | [Getting started](GETTING_STARTED.md) |
 | Import, run, and monitor a campaign | [Campaign operation](campaigns.md) |
+| Run model-guided materials exploration | [Active learning](active-learning.md) |
 | Install or update the Control Center | [Installation and upgrades](installation.md) |
 | Add an instrument station | [Adding a station](https://github.com/paramphy/AUTOMATE-SDL/blob/docs/adding-new-station/docs/ADDING_A_STATION.md) |
 | Configure or troubleshoot a station agent | [Station agent reference](station-agent.md) |
@@ -22,6 +23,7 @@ Use this site for day-to-day operation, installation, station setup, and system 
 - **Orchestrator:** schedules experiment workflow tasks.
 - **Station agents:** independently run on instrument computers and operate one instrument each.
 - **Shared folder:** carries task instructions, status updates, heartbeats, and experiment outputs.
+- **Active learning:** a separate Ax/BoTorch worker proposes candidate experiments from a CSV pool. It does not execute experiments or change station behaviour.
 
 The station agents do not communicate directly with the backend API or SQLite database.
 
