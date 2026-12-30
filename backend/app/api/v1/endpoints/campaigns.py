@@ -718,6 +718,10 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
                 artifact.unlink(missing_ok=True)
             except OSError:
                 pass
+        try:
+            campaign_data_root.rmdir()
+        except OSError:
+            pass
         for original_root, backup_root in reversed(moved_roots):
             try:
                 if backup_root.exists() and not original_root.exists():
