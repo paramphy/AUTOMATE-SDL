@@ -1,0 +1,43 @@
+name: Active learning runtime
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/app/active_learning/**"
+      - "backend/requirements-active-learning.txt"
+      - "backend/tests_active_learning/**"
+      - ".github/workflows/active-learning.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend/app/active_learning/**"
+      - "backend/requirements-active-learning.txt"
+      - "backend/tests_active_learning/**"
+      - ".github/workflows/active-learning.yml"
+
+jobs:
+  active-learning:
+    name: Ax and BoTorch CPU smoke tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PYTHONPATH: ${{ github.workspace }}/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-active-learning.txt
+      - name: Install CPU PyTorch
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Install Ax and active-learning dependencies
+        run: |
+          python -m pip install -r backend/requirements-active-learning.txt pytest
+      - name: Run active-learning smoke tests
+        run: python -m pytest backend/tests_active_learning -q
