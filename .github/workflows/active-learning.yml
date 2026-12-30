@@ -40,4 +40,4 @@ jobs:
         run: |
           python -m pip install -r backend/requirements-active-learning.txt pytest
       - name: Run active-learning smoke tests
-        run: python -m pytest backend/tests_active_learning -q
+        run: python -m pytest backend/tests_active_learning/active_learning_runtime_check.py -q
