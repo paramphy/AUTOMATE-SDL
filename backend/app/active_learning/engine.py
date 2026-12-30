@@ -722,6 +722,7 @@ def run_cycle(previous_status: dict[str, Any]) -> dict[str, Any]:
                 updated_recommendations[CANDIDATE_ID_COLUMN].nunique()
             ),
             "awaiting_results": int(len(new_rows)),
+            "remaining": max(0, counts["remaining"] - len(new_rows)),
         },
         "last_recommendations": new_rows,
         **ledger_counts,
