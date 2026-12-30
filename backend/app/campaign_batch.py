@@ -158,12 +158,12 @@ def selected_candidate_indices(document: dict[str, Any]) -> list[int]:
     result: list[int] = []
     seen: set[int] = set()
     for value in document.get("selected_indices", []):
-        if isinstance(value, bool):
-            raise ValueError("Candidate indices must be positive integers.")
-        try:
-            index = int(value)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"Invalid candidate index: {value!r}") from exc
+        if isinstance(value, bool) or not (
+            isinstance(value, int)
+            or (isinstance(value, str) and value.strip().isdigit())
+        ):
+            raise ValueError(f"Candidate indices must be positive integers: {value!r}")
+        index = int(value)
         if index < 1 or index > int(document.get("total_candidates", 0)):
             raise ValueError(f"Candidate index is outside the campaign: {index}")
         if index not in seen:
