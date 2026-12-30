@@ -18,6 +18,73 @@ export type CampaignExperimentsPage = {total:number;offset:number;limit:number;e
 export type CampaignFolder = {folder_name:string;campaign_id:string;campaign_name:string;is_imported:boolean;imported_runs:number}
 export type Health = {status:string;timestamp?:string}
 
+export type ActiveLearningOutcomeStatus = {
+  observations?: number
+  mean_posterior_sd_standardized?: number
+  baseline_posterior_sd_standardized?: number
+  uncertainty_reduction_fraction?: number
+}
+export type ActiveLearningRecommendation = {
+  candidate_id: string
+  iteration: number | null
+  recommendation_status: string
+  combined_acquisition_score: number | null
+  parameters: Record<string, number | null>
+}
+export type ActiveLearningStatus = {
+  state: string
+  phase?: string
+  mode?: string
+  message?: string
+  last_error?: string | null
+  last_updated?: string | null
+  engine_running: boolean
+  engine_ready: boolean
+  python_executable: string
+  directory: string
+  files: Record<string, string>
+  candidate_file: {
+    exists: boolean
+    valid: boolean
+    rows: number
+    completed: number
+    running: number
+    failed: number
+    error?: string | null
+  }
+  counts?: {
+    total_candidates?: number
+    completed?: number
+    running?: number
+    failed?: number
+    skipped?: number
+    remaining?: number
+    recommended_total?: number
+    awaiting_results?: number
+  }
+  iteration?: number
+  model?: {
+    type?: string
+    acquisition_function?: string
+    observations?: Record<string, number>
+    minimum_observations_per_metric?: number
+    outcomes?: Record<string, ActiveLearningOutcomeStatus>
+  }
+  convergence?: {
+    status?: string
+    plateau_candidate?: boolean
+    global_uncertainty_reduction_fraction?: number
+    interpretation?: string
+  }
+  history?: Array<{
+    iteration: number
+    completed_experiments: number
+    global_mean_posterior_sd_standardized: number
+    global_uncertainty_reduction_fraction: number
+  }>
+  recent_recommendations: ActiveLearningRecommendation[]
+}
+
 export type NomadMeasurement = {
   detected?: boolean
   uploaded?: boolean
