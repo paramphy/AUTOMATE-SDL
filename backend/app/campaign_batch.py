@@ -24,7 +24,8 @@ TERMINAL_EXPERIMENT_STATUSES = {"completed", "skipped", "stopped", "aborted"}
 def _atomic_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
-    temporary.write_text(text, encoding="utf-8", newline="")
+    with temporary.open("w", encoding="utf-8", newline="") as handle:
+        handle.write(text)
     os.replace(temporary, path)
 
 
@@ -36,7 +37,7 @@ def _flatten_parameters(value: Any, prefix: str = "") -> dict[str, Any]:
             key = str(key)
             if not prefix and key in {
                 "experiment_id", "experiment_name", "name", "campaign_id",
-                "progress", "description", "researcher", "created_at",
+                "progress",
             }:
                 continue
             child_prefix = f"{prefix}.{key}" if prefix else key
