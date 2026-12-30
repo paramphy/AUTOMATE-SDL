@@ -7,6 +7,7 @@ active-learning Python environment, not inside the FastAPI process.
 from __future__ import annotations
 
 import csv
+import math
 import os
 import subprocess
 from datetime import datetime, timezone
@@ -182,6 +183,49 @@ def _candidate_file_summary() -> dict[str, Any]:
                 }
 
             rows = list(reader)
+        seen_ids: set[str] = set()
+        for row_number, row in enumerate(rows, start=2):
+            candidate_id = str(row.get(CANDIDATE_ID_COLUMN) or "").strip()
+            if not candidate_id:
+                return {
+                    "exists": True,
+                    "valid": False,
+                    "rows": len(rows),
+                    "completed": 0,
+                    "running": 0,
+                    "failed": 0,
+                    "error": f"Empty {CANDIDATE_ID_COLUMN} at CSV row {row_number}.",
+                }
+            if candidate_id in seen_ids:
+                return {
+                    "exists": True,
+                    "valid": False,
+                    "rows": len(rows),
+                    "completed": 0,
+                    "running": 0,
+                    "failed": 0,
+                    "error": f"Duplicate candidate_id: {candidate_id}.",
+                }
+            seen_ids.add(candidate_id)
+            for parameter in PARAMETER_COLUMNS:
+                try:
+                    number = float(row.get(parameter, ""))
+                except (TypeError, ValueError):
+                    number = float("nan")
+                if not math.isfinite(number):
+                    return {
+                        "exists": True,
+                        "valid": False,
+                        "rows": len(rows),
+                        "completed": 0,
+                        "running": 0,
+                        "failed": 0,
+                        "error": (
+                            f"Input parameter {parameter} is missing or non-numeric "
+                            f"at CSV row {row_number}."
+                        ),
+                    }
+
         completed = running = failed = 0
         for row in rows:
             state = str(row.get(EXPERIMENT_STATUS_COLUMN) or "").strip().upper()
