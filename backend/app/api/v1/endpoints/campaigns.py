@@ -845,6 +845,7 @@ def resume_campaign(campaign_id: str, db: Session = Depends(get_db)):
             exp.status = "running"
             exp.control_command = "resume"
     campaign.status = "running"
+    campaign.stop_reason = None
     _set_campaign_pointer(db, campaign)
     db.commit()
     return serialize_campaign(campaign, db)
