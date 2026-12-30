@@ -656,6 +656,7 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
         raise HTTPException(422, f"Campaign output configuration failed: {exc}")
 
     moved_roots: list[tuple[Path, Path]] = []
+    batch_artifacts_started = False
     try:
         # Move old data roots to sibling backups. No files are deleted; failed
         # imports restore any roots already moved.
@@ -665,6 +666,7 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
 
         # The batch hand-off lives with this campaign run's data, keeping
         # reruns independent while leaving the Campaign Manager source untouched.
+        batch_artifacts_started = True
         initialize_campaign_batch(
             data_root=campaign_data_root,
             source_campaign_folder=folder,
@@ -708,20 +710,22 @@ def import_campaign(payload: CampaignImport, db: Session = Depends(get_db)):
         return serialize_campaign(campaign, db)
     except Exception as exc:
         db.rollback()
-        # These files belong only to the failed run import. Do not leave a
-        # seemingly valid selection hand-off that has no matching DB campaign.
-        for artifact in (
-            campaign_data_root / "experiment_index.yaml",
-            campaign_data_root / "experimental_data.csv",
-        ):
+        # Remove only artifacts created by this import attempt. In
+        # particular, never delete an existing campaign folder if a backup
+        # rename failed before batch initialization began.
+        if batch_artifacts_started:
+            for artifact in (
+                campaign_data_root / "experiment_index.yaml",
+                campaign_data_root / "experimental_data.csv",
+            ):
+                try:
+                    artifact.unlink(missing_ok=True)
+                except OSError:
+                    pass
             try:
-                artifact.unlink(missing_ok=True)
+                campaign_data_root.rmdir()
             except OSError:
                 pass
-        try:
-            campaign_data_root.rmdir()
-        except OSError:
-            pass
         for original_root, backup_root in reversed(moved_roots):
             try:
                 if backup_root.exists() and not original_root.exists():
