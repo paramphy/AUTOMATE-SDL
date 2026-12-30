@@ -1963,3 +1963,69 @@ def test_scheduler_error_is_isolated_to_one_experiment(monkeypatch):
     finally:
         db.close()
         engine.dispose()
+
+
+def test_active_learning_api_requires_authentication():
+    assert client.get("/api/v1/active-learning/status").status_code == 401
+    assert client.post("/api/v1/active-learning/start").status_code == 401
+
+
+def test_active_learning_candidate_csv_summary_validates_schema_and_ids(monkeypatch, tmp_path):
+    import csv
+
+    from app.api.v1.endpoints import active_learning
+
+    candidate_file = tmp_path / "candidate_pool.csv"
+    fields = [
+        active_learning.CANDIDATE_ID_COLUMN,
+        *active_learning.PARAMETER_COLUMNS,
+        *active_learning.OUTCOME_COLUMNS,
+        active_learning.EXPERIMENT_STATUS_COLUMN,
+    ]
+    row = {
+        active_learning.CANDIDATE_ID_COLUMN: "CAND-001",
+        active_learning.EXPERIMENT_STATUS_COLUMN: "COMPLETED",
+    }
+    row.update({name: "1.0" for name in active_learning.PARAMETER_COLUMNS})
+    row.update({name: "" for name in active_learning.OUTCOME_COLUMNS})
+
+    with candidate_file.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        writer.writerow(row)
+
+    monkeypatch.setattr(active_learning, "CANDIDATE_FILE", candidate_file)
+    summary = active_learning._candidate_file_summary()
+
+    assert summary["exists"] is True
+    assert summary["valid"] is True
+    assert summary["rows"] == 1
+    assert summary["completed"] == 1
+
+
+def test_active_learning_candidate_csv_rejects_duplicate_ids(monkeypatch, tmp_path):
+    import csv
+
+    from app.api.v1.endpoints import active_learning
+
+    candidate_file = tmp_path / "candidate_pool.csv"
+    fields = [
+        active_learning.CANDIDATE_ID_COLUMN,
+        *active_learning.PARAMETER_COLUMNS,
+        *active_learning.OUTCOME_COLUMNS,
+    ]
+    row = {active_learning.CANDIDATE_ID_COLUMN: "CAND-001"}
+    row.update({name: "1.0" for name in active_learning.PARAMETER_COLUMNS})
+    row.update({name: "" for name in active_learning.OUTCOME_COLUMNS})
+
+    with candidate_file.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        writer.writerow(row)
+        writer.writerow(row)
+
+    monkeypatch.setattr(active_learning, "CANDIDATE_FILE", candidate_file)
+    summary = active_learning._candidate_file_summary()
+
+    assert summary["valid"] is False
+    assert "Duplicate candidate_id" in summary["error"]
