@@ -16,6 +16,32 @@ settings:
   heartbeat_future_tolerance_seconds: 5
   monitor_interval_seconds: 2
   demo_mode_enabled: false
+active_learning:
+  # Runtime files are kept separate from campaign execution data.
+  directory: data/active_learning
+  # Created by setup-active-learning.ps1; keep Ax/BoTorch out of the API environment.
+  python_executable: .venv-active-learning/Scripts/python.exe
+  poll_interval_seconds: 10
+  minimum_observations_per_metric: 10
+  batch_size: 5
+  candidate_id_column: candidate_id
+  experiment_status_column: experiment_status
+  parameter_columns:
+    - cu_fraction
+    - s_excess_ratio
+    - sulfurization_temp_C
+    - sulfurization_time_min
+    - sputter_pressure_mTorr
+    - substrate_temp_C
+    - total_metal_power_W
+    - deposition_time_min
+    - ramp_rate_C_min
+    - carrier_gas_flow_sccm
+  outcome_columns:
+    - bandgap_eV
+    - log10_sheet_resistance
+    - optical_absorption_800nm_pct
+    - spectral_homogeneity_score
 nomad:
   base_url: "http://localhost:80/nomad-oasis/api/v1"
   timeout_seconds: 3
