@@ -21,3 +21,5 @@ runtime/*
 site/
 .docs-venv/
 backend/data/auth_secret.key
+backend/data/active_learning/
+backend/.venv-active-learning/
