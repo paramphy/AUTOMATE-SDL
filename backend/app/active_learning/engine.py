@@ -192,6 +192,20 @@ def candidate_state(frame: pd.DataFrame) -> pd.Series:
     )
 
 
+def active_parameter_columns(frame: pd.DataFrame) -> list[str]:
+    """Return inputs that actually vary in this candidate pool."""
+    active = [
+        name
+        for name in PARAMETER_NAMES
+        if frame[name].nunique(dropna=True) > 1
+    ]
+    if not active:
+        raise ValueError(
+            "At least one configured input parameter must vary in candidate_pool.csv."
+        )
+    return active
+
+
 def summarize_candidates(frame: pd.DataFrame) -> dict[str, int]:
     states = candidate_state(frame)
     complete = states.isin(COMPLETE_STATES)
@@ -271,16 +285,14 @@ def metric_training_frame(
 
 def create_ax_ledger(candidates: pd.DataFrame) -> Client:
     """Rebuild the Ax trial ledger from the CSV; the CSV remains the source of truth."""
+    active_names = active_parameter_columns(candidates)
     bounds = {
         name: (
             float(candidates[name].min()),
             float(candidates[name].max()),
         )
-        for name in PARAMETER_NAMES
+        for name in active_names
     }
-    for name, (lower, upper) in bounds.items():
-        if not lower < upper:
-            raise ValueError(f"Parameter {name} must have a non-zero candidate range.")
 
     client = Client(random_seed=SEED)
     client.configure_experiment(
@@ -291,7 +303,7 @@ def create_ax_ledger(candidates: pd.DataFrame) -> Client:
                 parameter_type="float",
                 bounds=bounds[name],
             )
-            for name in PARAMETER_NAMES
+            for name in active_names
         ],
         description=(
             "File-driven active-learning campaign. Ax records completed trials; "
@@ -307,7 +319,7 @@ def create_ax_ledger(candidates: pd.DataFrame) -> Client:
     fully_measured = candidates[OUTCOME_NAMES].notna().all(axis=1)
     completed_rows = candidates.loc[states.isin(COMPLETE_STATES) & fully_measured]
     for _, row in completed_rows.iterrows():
-        parameters = {name: float(row[name]) for name in PARAMETER_NAMES}
+        parameters = {name: float(row[name]) for name in active_names}
         raw_data = {
             metric: float(row[metric])
             for metric in OUTCOME_NAMES
@@ -326,15 +338,14 @@ def create_ax_ledger(candidates: pd.DataFrame) -> Client:
 def fit_outcome_models(
     candidates: pd.DataFrame,
     minimum_observations: int,
-) -> tuple[dict[str, dict[str, Any]], torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[dict[str, dict[str, Any]], torch.Tensor, list[str]]:
+    active_names = active_parameter_columns(candidates)
     x_values = torch.tensor(
-        candidates[PARAMETER_NAMES].to_numpy(dtype=float),
+        candidates[active_names].to_numpy(dtype=float),
         dtype=torch.double,
     )
     lower = x_values.min(dim=0).values
     upper = x_values.max(dim=0).values
-    if torch.any(upper <= lower):
-        raise ValueError("Every input parameter must vary across the candidate pool.")
     x_unit = (x_values - lower) / (upper - lower)
 
     fitted: dict[str, dict[str, Any]] = {}
@@ -390,7 +401,7 @@ def fit_outcome_models(
         }
         raise InsufficientDataError(unavailable)
 
-    return fitted, x_unit, lower, upper
+    return fitted, x_unit, active_names
 
 
 class InsufficientDataError(Exception):
@@ -403,40 +414,74 @@ def score_candidates(
     fitted: dict[str, dict[str, Any]],
     all_x: torch.Tensor,
     candidate_positions: list[int],
+    batch_size: int,
 ) -> pd.DataFrame:
-    """Score candidates by equal-weighted qNIPV across standardized outcomes."""
+    """Greedily select a diverse batch using equal-weighted qNIPV scores.
+
+    After each selection, the point is passed as X_pending to every acquisition
+    function. The next selection is therefore scored conditionally on the
+    already-selected batch rather than re-ranking against the original model.
+    """
     if not candidate_positions:
         return pd.DataFrame()
 
     integration_points = all_x.unsqueeze(0)
-    candidate_x = all_x[candidate_positions]
-    score_values: dict[str, list[float]] = {}
-
-    for metric in OUTCOME_NAMES:
-        acquisition = qNegIntegratedPosteriorVariance(
+    acquisitions = {
+        metric: qNegIntegratedPosteriorVariance(
             model=fitted[metric]["model"],
             mc_points=integration_points,
         )
-        metric_scores: list[float] = []
-        with torch.no_grad():
-            for start in range(0, len(candidate_x), SCORE_CHUNK_SIZE):
-                batch = candidate_x[start : start + SCORE_CHUNK_SIZE].unsqueeze(1)
-                scores = acquisition(batch).reshape(-1)
-                metric_scores.extend(float(value) for value in scores.cpu())
-        score_values[f"qNIPV_{metric}"] = metric_scores
+        for metric in OUTCOME_NAMES
+    }
+    remaining = list(candidate_positions)
+    selected: list[int] = []
+    rows: list[dict[str, float | int]] = []
+    pending: torch.Tensor | None = None
 
-    table = pd.DataFrame({
-        "candidate_position": candidate_positions,
-        **score_values,
-    })
-    score_columns = [f"qNIPV_{metric}" for metric in OUTCOME_NAMES]
-    # Each GP was trained on standardized outcomes, so these acquisition values
-    # are on comparable scales. Equal weights avoid privileging one physical unit.
-    table["combined_acquisition_score"] = table[score_columns].mean(axis=1)
-    return table.sort_values(
-        "combined_acquisition_score",
-        ascending=False,
-    ).reset_index(drop=True)
+    for batch_order in range(min(batch_size, len(remaining))):
+        candidate_x = all_x[remaining]
+        metric_scores: dict[str, list[float]] = {}
+
+        for metric, acquisition in acquisitions.items():
+            acquisition.set_X_pending(pending)
+            values: list[float] = []
+            with torch.no_grad():
+                for start in range(0, len(candidate_x), SCORE_CHUNK_SIZE):
+                    batch = candidate_x[start : start + SCORE_CHUNK_SIZE].unsqueeze(1)
+                    scores = acquisition(batch).reshape(-1)
+                    values.extend(float(value) for value in scores.cpu())
+            metric_scores[metric] = values
+
+        combined = np.mean(
+            np.asarray(
+                [metric_scores[metric] for metric in OUTCOME_NAMES],
+                dtype=float,
+            ),
+            axis=0,
+        )
+        best_local_index = int(np.argmax(combined))
+        candidate_position = remaining.pop(best_local_index)
+        selected.append(candidate_position)
+
+        record: dict[str, float | int] = {
+            "candidate_position": candidate_position,
+            "batch_order": batch_order + 1,
+            "combined_acquisition_score": float(combined[best_local_index]),
+        }
+        for metric in OUTCOME_NAMES:
+            record[f"qNIPV_{metric}"] = float(
+                metric_scores[metric][best_local_index]
+            )
+        rows.append(record)
+
+        selected_point = all_x[candidate_position].unsqueeze(0)
+        pending = (
+            selected_point
+            if pending is None
+            else torch.cat([pending, selected_point], dim=0)
+        )
+
+    return pd.DataFrame(rows)
 
 
 def build_model_status(
@@ -616,14 +661,22 @@ def run_cycle(previous_status: dict[str, Any]) -> dict[str, Any]:
         return write_status(previous_status, **status_payload)
 
     ledger = create_ax_ledger(candidates)
-    fitted, all_x, lower, upper = fit_outcome_models(candidates, MIN_OBSERVATIONS)
+    fitted, all_x, active_names = fit_outcome_models(candidates, MIN_OBSERVATIONS)
     model_status, convergence, history = build_model_status(
         fitted,
         previous_status,
         completed_count=len(completed_rows),
     )
-    scored = score_candidates(fitted, all_x, candidate_positions)
-    batch = scored.head(min(BATCH_SIZE, len(scored))).copy()
+    model_status["active_parameters"] = active_names
+    model_status["fixed_parameters"] = [
+        name for name in PARAMETER_NAMES if name not in active_names
+    ]
+    batch = score_candidates(
+        fitted,
+        all_x,
+        candidate_positions,
+        batch_size=BATCH_SIZE,
+    )
 
     iteration = int(previous_status.get("iteration", 0)) + 1
     now = utc_now()
@@ -634,6 +687,7 @@ def run_cycle(previous_status: dict[str, Any]) -> dict[str, Any]:
         new_row: dict[str, Any] = {
             CANDIDATE_ID_COLUMN: str(candidate[CANDIDATE_ID_COLUMN]),
             "iteration": iteration,
+            "batch_order": int(score_row["batch_order"]),
             "recommendation_status": "RECOMMENDED",
             "combined_acquisition_score": float(score_row["combined_acquisition_score"]),
             "recommended_at": now,
