@@ -230,7 +230,7 @@ def _candidate_file_summary() -> dict[str, Any]:
         for row in rows:
             state = str(row.get(EXPERIMENT_STATUS_COLUMN) or "").strip().upper()
             all_outcomes_present = all(
-                str(row.get(name) or "").strip() != ""
+                _safe_float(row.get(name)) is not None
                 for name in OUTCOME_COLUMNS
             )
             if EXPERIMENT_STATUS_COLUMN in headers:
