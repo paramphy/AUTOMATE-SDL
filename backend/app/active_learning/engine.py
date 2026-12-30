@@ -559,6 +559,9 @@ def run_cycle(previous_status: dict[str, Any]) -> dict[str, Any]:
                 recommendations[CANDIDATE_ID_COLUMN].nunique()
             ) if not recommendations.empty and CANDIDATE_ID_COLUMN in recommendations else 0,
             "awaiting_results": int(len(pending)),
+            "remaining": max(0, counts["remaining"] - int(
+                pending[CANDIDATE_ID_COLUMN].nunique()
+            )) if not pending.empty and CANDIDATE_ID_COLUMN in pending else counts["remaining"],
         },
         "files": {
             "candidate_pool": str(CANDIDATE_FILE),
