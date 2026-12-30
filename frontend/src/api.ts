@@ -1,4 +1,4 @@
-import type {Health,Instrument,Machine,Experiment,Task,PaginatedExperiments,Campaign,CampaignExperimentsPage,CampaignFolder,NomadManifestResponse,NomadServerHealth,SessionUser} from './types'
+import type {Health,Instrument,Machine,Experiment,Task,PaginatedExperiments,Campaign,CampaignExperimentsPage,CampaignFolder,NomadManifestResponse,NomadServerHealth,SessionUser,ActiveLearningStatus} from './types'
 
 async function request<T>(path:string,options:RequestInit={}):Promise<T>{
   let response:Response
@@ -26,6 +26,8 @@ export const api={
   changePassword:(current_password:string,new_password:string)=>request<{message:string;user:SessionUser}>('/api/v1/auth/change-password',{method:'POST',body:JSON.stringify({current_password,new_password})}),
   logout:()=>request<{message:string}>('/api/v1/auth/logout',{method:'POST'}),
   health:()=>request<Health>('/api/v1/health'),
+  activeLearningStatus:()=>request<ActiveLearningStatus>('/api/v1/active-learning/status'),
+  activeLearningAction:(action:'start'|'pause'|'resume'|'stop')=>request<{message:string;pid?:number}>('/api/v1/active-learning/'+action,{method:'POST'}),
   nomadManifests:()=>request<NomadManifestResponse>('/api/v1/data/nomad-manifests'),
   nomadHealth:()=>request<NomadServerHealth>('/api/v1/data/nomad-health'),
   machines:()=>request<Machine[]>('/api/v1/machines'),
