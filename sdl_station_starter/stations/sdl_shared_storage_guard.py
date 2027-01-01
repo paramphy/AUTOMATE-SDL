@@ -9,8 +9,14 @@ from __future__ import annotations
 import os
 import socket
 import threading
+import time
 import uuid
 from pathlib import Path
+
+_CACHE_LOCK = threading.Lock()
+_CACHE_ROOT: str | None = None
+_CACHE_AT = 0.0
+_CACHE_SECONDS = 3.0
 
 
 class SharedStorageUnavailable(RuntimeError):
@@ -19,43 +25,57 @@ class SharedStorageUnavailable(RuntimeError):
 
 def verify_shared_storage(shared_folder: Path, station_id: str, *, force: bool = False) -> None:
     """Verify shared-root access and write/delete permission for heartbeat files."""
+    global _CACHE_ROOT, _CACHE_AT
     root = Path(shared_folder)
-    try:
-        if not root.is_dir():
-            raise FileNotFoundError("The configured shared folder is not mounted or is not a directory.")
+    cache_key = str(root)
 
-        # Force a real directory operation against the network share.
-        with os.scandir(root) as entries:
-            next(entries, None)
+    with _CACHE_LOCK:
+        now = time.monotonic()
+        if not force and _CACHE_ROOT == cache_key and now - _CACHE_AT < _CACHE_SECONDS:
+            return
 
-        heartbeat_directory = root / "heartbeat"
-        heartbeat_directory.mkdir(parents=True, exist_ok=True)
-        probe = heartbeat_directory / (
-            f".sdl-{station_id}-{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex}.tmp"
-        )
-        descriptor = os.open(
-            str(probe),
-            os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-            0o600,
-        )
         try:
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(b"AUTOMATE-SDL station storage probe")
-                stream.flush()
-                os.fsync(stream.fileno())
-        except Exception:
-            try:
-                probe.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise
-        probe.unlink()
+            if not root.is_dir():
+                raise FileNotFoundError(
+                    "The configured shared folder is not mounted or is not a directory."
+                )
 
-    except OSError as exc:
-        raise SharedStorageUnavailable(
-            "The experimental shared folder is unavailable or not writable. "
-            "No local data fallback will be used."
-        ) from exc
+            # Force a real directory operation against the network share.
+            with os.scandir(root) as entries:
+                next(entries, None)
+
+            heartbeat_directory = root / "heartbeat"
+            heartbeat_directory.mkdir(parents=True, exist_ok=True)
+            probe = heartbeat_directory / (
+                f".sdl-{station_id}-{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex}.tmp"
+            )
+            descriptor = os.open(
+                str(probe),
+                os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                0o600,
+            )
+            try:
+                with os.fdopen(descriptor, "wb") as stream:
+                    stream.write(b"AUTOMATE-SDL station storage probe")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            except Exception:
+                try:
+                    probe.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            probe.unlink()
+            _CACHE_ROOT = cache_key
+            _CACHE_AT = time.monotonic()
+
+        except OSError as exc:
+            _CACHE_ROOT = None
+            _CACHE_AT = 0.0
+            raise SharedStorageUnavailable(
+                "The experimental shared folder is unavailable or not writable. "
+                "No local data fallback will be used."
+            ) from exc
 
 
 def show_shared_storage_warning(station_id: str, error: BaseException) -> None:
