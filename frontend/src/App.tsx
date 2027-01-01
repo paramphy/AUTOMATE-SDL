@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import type {FormEvent,ReactNode} from 'react'
 import {Link,NavLink,Route,Routes,useLocation} from 'react-router-dom'
-import {Activity,AlertCircle,ArrowRight,Boxes,CheckCircle2,ChevronLeft,ChevronRight,Clock,Cpu,Database,FlaskConical,Gauge,LayoutDashboard,LoaderCircle,Menu,Pause,Play,RefreshCw,RotateCcw,Settings,SkipForward,Square,Upload} from 'lucide-react'
+import {Activity,AlertCircle,AlertTriangle,ArrowRight,Boxes,CheckCircle2,ChevronLeft,ChevronRight,Clock,Cpu,Database,FlaskConical,Gauge,LayoutDashboard,LoaderCircle,Menu,Pause,Play,RefreshCw,RotateCcw,Settings,SkipForward,Square,Upload} from 'lucide-react'
 import {api} from './api'
 import {DataPage,SettingsPage} from './WorkspacePages'
 import type {Campaign,CampaignExperimentsPage,CampaignFolder,Experiment,Health,Instrument,Machine,PlannedStep,SessionUser,Task} from './types'
@@ -432,6 +432,10 @@ function WorkspaceApp({user,onLogout}:{user:SessionUser;onLogout:()=>void}){
   <main>
    <header><button className="mobile" onClick={()=>setMobile(!mobile)}><Menu/></button><div><small>AUTOMATE SDL / Laboratory workspace</small><h1>{title}</h1></div><div className="topright"><span className="api-dot">● {error?'API unavailable':loading?'Connecting':'API connected'}</span><button onClick={()=>void load()} title="Refresh"><RefreshCw size={17}/></button><button className="signout-button" disabled={busyAction==='change-password'} onClick={()=>void changePassword()}>Change password</button><button className="signout-button" onClick={onLogout}>Sign out</button><b className="avatar">{user.username}</b></div></header>
    <section className="content">
+    {health?.shared_storage?.available===false&&<div className="storage-outage-banner" role="alert" aria-live="assertive">
+     <AlertTriangle size={22}/>
+     <div><b>EXPERIMENTAL SHARED STORAGE UNAVAILABLE</b><p>{health.shared_storage.message||'The configured network storage cannot be reached.'} No scientific data will be saved to a local fallback, and the orchestrator has paused new task scheduling. Do not retry interrupted physical operations. Restore the network share and contact the researcher to inspect any in-progress tasks.</p><small>Last checked: {heartbeat(health.shared_storage.checked_at)}</small></div>
+    </div>}
     {loading?<div className="loading">Connecting to AUTOMATE SDL…</div>:<>
      {error&&<div className="error refresh-error"><AlertCircle/><div><b>Could not refresh live data</b><p>{error}</p></div><button onClick={()=>void load()}>Retry</button></div>}
      {notice&&<div className="notice action-notice"><AlertCircle/><div>{notice}</div></div>}
