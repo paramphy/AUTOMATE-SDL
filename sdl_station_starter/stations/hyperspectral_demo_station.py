@@ -466,11 +466,11 @@ def process_instruction(instruction_path: Path) -> bool:
                 )
                 publish_heartbeats("online", "ready", "Task cancelled")
                 return True
+        verify_shared_storage(SHARED_FOLDER, STATION_ID, force=True)
         publish_status(task_id, "running")
         publish_heartbeats(
             "busy", "busy", f"Executing task {task_id}", task_id
         )
-        verify_shared_storage(SHARED_FOLDER, STATION_ID, force=True)
         result = execute(str(task["operation"]), task.get("parameters", {}), task)
         publish_status(task_id, "completed", result=result)
         publish_heartbeats(
