@@ -612,6 +612,7 @@ def test_campaign_scheduler_pipelines_experiments_across_instruments(monkeypatch
     monkeypatch.setattr(orchestration, "_refresh_demo_heartbeats", lambda: None)
     monkeypatch.setattr(orchestration, "_apply_heartbeat", lambda session: None)
     monkeypatch.setattr(orchestration, "_sync_task_status", lambda session, task: False)
+    monkeypatch.setattr(orchestration, "check_shared_storage", lambda **kwargs: {"available": True})
     monkeypatch.setattr(
         orchestration,
         "_station_is_ready",
