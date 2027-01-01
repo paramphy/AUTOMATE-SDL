@@ -19,6 +19,12 @@ _CACHE_AT = 0.0
 _CACHE_SECONDS = 3.0
 
 
+_CACHE_LOCK = threading.Lock()
+_CACHE_ROOT: str | None = None
+_CACHE_AT = 0.0
+_CACHE_SECONDS = 3.0
+
+
 class SharedStorageUnavailable(RuntimeError):
     """The configured shared experiment storage cannot be read and written."""
 
