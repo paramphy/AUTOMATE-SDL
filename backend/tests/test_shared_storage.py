@@ -72,7 +72,7 @@ def test_orchestrator_does_not_schedule_when_shared_storage_is_unavailable(monke
     monkeypatch.setattr(
         orchestration,
         "check_shared_storage",
-        lambda: {"available": False, "message": "Share unavailable."},
+        lambda **kwargs: {"available": False, "message": "Share unavailable."},
     )
 
     def unexpected_scheduler_work():
