@@ -1372,7 +1372,9 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
         )
         assert third["run_number"] == 3
         assert third_exp.data_path == second_exp.data_path
-        assert not second_root.parent.exists()
+        # Rolling-batch import recreates the run root with its index and full input CSV.
+        assert (second_root.parent / "experiment_index.yaml").is_file()
+        assert (second_root.parent / "experimental_data.csv").is_file()
 
         backups = list(
             second_root.parent.parent.glob(f"{second_root.parent.name}.backup-run3-*")
