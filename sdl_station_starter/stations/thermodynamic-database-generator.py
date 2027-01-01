@@ -18,6 +18,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from sdl_shared_storage_guard import (
+    SharedStorageUnavailable,
+    show_shared_storage_warning,
+    verify_shared_storage,
+)
+
 # ---------------------------- Station configuration -------------------------
 
 MACHINE_ID = "SIMULATION-PC"
@@ -218,19 +224,23 @@ def _heartbeat_worker(stop_event: threading.Event) -> None:
             logging.exception("Could not refresh station heartbeat")
 
 
-def process_instruction(instruction_path: Path) -> None:
+def process_instruction(instruction_path: Path) -> bool:
     """Claim and process one instruction; never auto-rerun claimed tasks."""
+    try:
+        verify_shared_storage(SHARED_FOLDER, STATION_ID, force=True)
+    except SharedStorageUnavailable as exc:
+        show_shared_storage_warning(STATION_ID, exc)
+        return False
     claimed_path = instruction_path.with_name(instruction_path.name + ".claimed")
 
     try:
         # Atomic rename in the same folder prevents duplicate claims.
         os.replace(instruction_path, claimed_path)
     except FileNotFoundError:
-        return
+        return True
     except OSError:
         logging.exception("Could not claim instruction %s", instruction_path)
-        return
-
+        return True
     task_id = claimed_path.stem.removesuffix(".json")
 
     try:
@@ -255,8 +265,8 @@ def process_instruction(instruction_path: Path) -> None:
         if not available:
             publish_status(task_id, "blocked", message=message)
             publish_heartbeats("online", "unavailable", message)
-            return
-
+            return True
+        verify_shared_storage(SHARED_FOLDER, STATION_ID, force=True)
         publish_status(task_id, "running", instruction_file=claimed_path.name)
         publish_heartbeats("busy", "busy", f"Executing task {task_id}")
         logging.info("Starting task %s: %s", task_id, task["operation"])
@@ -272,6 +282,11 @@ def process_instruction(instruction_path: Path) -> None:
         logging.info("Task %s completed", task_id)
 
     except Exception as exc:
+        try:
+            verify_shared_storage(SHARED_FOLDER, STATION_ID, force=True)
+        except SharedStorageUnavailable as storage_error:
+            show_shared_storage_warning(STATION_ID, storage_error)
+            return False
         logging.exception("Task %s failed", task_id)
         try:
             publish_status(
@@ -285,11 +300,17 @@ def process_instruction(instruction_path: Path) -> None:
             logging.exception("Could not publish failure status for %s", task_id)
 
     # Keep .claimed as a durable record. Do not automatically rerun after restart.
+    return True
 
 
 def main() -> None:
     configure_logging()
 
+    try:
+        verify_shared_storage(SHARED_FOLDER, STATION_ID, force=True)
+    except SharedStorageUnavailable as exc:
+        show_shared_storage_warning(STATION_ID, exc)
+        return
     inbox = SHARED_FOLDER / "instructions" / STATION_ID
     inbox.mkdir(parents=True, exist_ok=True)
 
@@ -315,6 +336,7 @@ def main() -> None:
     last_check = 0.0
     instrument_state = "unknown"
     instrument_message = "Not checked yet"
+    stopping_reason = "Station stopped"
 
     try:
         while True:
@@ -340,6 +362,13 @@ def main() -> None:
                     logging.exception("Could not publish heartbeat")
 
             try:
+                verify_shared_storage(SHARED_FOLDER, STATION_ID)
+            except SharedStorageUnavailable as exc:
+                show_shared_storage_warning(STATION_ID, exc)
+                stopping_reason = "Station stopped because experimental shared storage is unavailable"
+                break
+
+            try:
                 tasks = sorted(inbox.glob("task-*.json"))
             except OSError:
                 logging.exception("Could not read instruction inbox")
@@ -348,7 +377,9 @@ def main() -> None:
 
             target_tasks = [path for path in tasks if instruction_targets_station(path)]
             if target_tasks:
-                process_instruction(target_tasks[0])
+                if process_instruction(target_tasks[0]) is False:
+                    stopping_reason = "Station stopped because experimental shared storage is unavailable"
+                    break
                 last_heartbeat = 0.0
             else:
                 time.sleep(POLL_INTERVAL_S)
@@ -362,7 +393,7 @@ def main() -> None:
         heartbeat_stop.set()
         heartbeat_thread.join(timeout=HEARTBEAT_INTERVAL_S + 1.0)
         try:
-            publish_heartbeats("offline", "offline", "Station stopped")
+            publish_heartbeats("offline", "offline", stopping_reason)
         except Exception:
             logging.exception("Could not publish offline heartbeat")
         try:

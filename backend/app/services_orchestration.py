@@ -6,6 +6,7 @@ from typing import Any
 import yaml
 from sqlalchemy.orm import Session
 from app.core.config import (APP_CONFIG, SHARED_ROOT, HEARTBEAT_STALE_SECONDS, HEARTBEAT_FUTURE_TOLERANCE_SECONDS, MONITOR_INTERVAL_SECONDS, INSTRUCTION_DIRECTORY, STATUS_DIRECTORY, HEARTBEAT_DIRECTORY, EXPERIMENTS_DIRECTORY, OUTPUT_DIRECTORY)
+from app.core.shared_storage import check_shared_storage
 from app.database.session import SessionLocal
 from app.models import Campaign, Experiment, Task, TaskEvent, Machine, Instrument
 from app.campaign_batch import (
@@ -1283,6 +1284,17 @@ def _replenish_campaign_batch(
 
 
 def orchestration_tick():
+    storage_status = check_shared_storage(
+        root=SHARED_ROOT,
+        heartbeat_directory=HEARTBEAT_DIRECTORY,
+    )
+    if not storage_status["available"]:
+        logging.error(
+            "Orchestration paused because experimental shared storage is unavailable: %s",
+            storage_status.get("message"),
+        )
+        return
+
     _refresh_demo_heartbeats()
     db=SessionLocal()
     try:

@@ -612,6 +612,7 @@ def test_campaign_scheduler_pipelines_experiments_across_instruments(monkeypatch
     monkeypatch.setattr(orchestration, "_refresh_demo_heartbeats", lambda: None)
     monkeypatch.setattr(orchestration, "_apply_heartbeat", lambda session: None)
     monkeypatch.setattr(orchestration, "_sync_task_status", lambda session, task: False)
+    monkeypatch.setattr(orchestration, "check_shared_storage", lambda **kwargs: {"available": True})
     monkeypatch.setattr(
         orchestration,
         "_station_is_ready",
@@ -1371,7 +1372,9 @@ def test_campaign_reimport_creates_new_data_roots_or_backs_up_previous_run(
         )
         assert third["run_number"] == 3
         assert third_exp.data_path == second_exp.data_path
-        assert not second_root.parent.exists()
+        # Rolling-batch import recreates the run root with its index and full input CSV.
+        assert (second_root.parent / "experiment_index.yaml").is_file()
+        assert (second_root.parent / "experimental_data.csv").is_file()
 
         backups = list(
             second_root.parent.parent.glob(f"{second_root.parent.name}.backup-run3-*")

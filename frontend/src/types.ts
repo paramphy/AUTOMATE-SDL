@@ -16,7 +16,7 @@ export type Campaign = {
 }
 export type CampaignExperimentsPage = {total:number;offset:number;limit:number;experiments:CampaignExperiment[]}
 export type CampaignFolder = {folder_name:string;campaign_id:string;campaign_name:string;is_imported:boolean;imported_runs:number}
-export type Health = {status:string;timestamp?:string}
+export type Health = {status:string;timestamp?:string;shared_storage?:{available:boolean;checked_at:string;error_code?:string|null;message:string}}
 
 export type NomadMeasurement = {
   detected?: boolean
