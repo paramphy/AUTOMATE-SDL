@@ -538,18 +538,18 @@ def main() -> None:
     try:
         while True:
             try:
-            try:
                 verify_shared_storage(SHARED_FOLDER, STATION_ID)
             except SharedStorageUnavailable as exc:
                 show_shared_storage_warning(STATION_ID, exc)
                 stopping_reason = "Station stopped because experimental shared storage is unavailable"
                 break
 
+            try:
                 for instruction_path in sorted(inbox.glob("task-*.json")):
                     if instruction_targets_station(instruction_path):
                         if process_instruction(instruction_path) is False:
-                    stopping_reason = "Station stopped because experimental shared storage is unavailable"
-                    break
+                            stopping_reason = "Station stopped because experimental shared storage is unavailable"
+                            raise SharedStorageUnavailable(stopping_reason)
                         break
             except OSError:
                 logging.exception("Could not scan instruction folder %s", inbox)
