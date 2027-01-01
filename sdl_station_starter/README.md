@@ -1,10 +1,11 @@
 # SDL single-file Station starter
 
-This starter contains three independent Station programs. Each Station is one Python file and includes its own shared-folder protocol, heartbeats, operator popup, instruction validation, status publishing and operation implementation.
+This starter contains independent Station programs. Each station script includes its own shared-folder protocol, heartbeats, operator popup, instruction validation, status publishing and operation implementation. Keep `sdl_shared_storage_guard.py` alongside the station scripts; it checks that the shared experiment folder is readable and writable before tasks are claimed or executed.
 
 ```text
 stations/
-  station_template.py   # copy this file to create a new Station
+  station_template.py          # copy this file to create a new Station
+  sdl_shared_storage_guard.py  # required shared-storage availability guard
   thorcam_station.py    # Thorlabs camera Station using thorcam_api
   pi_demo_station.py    # hardware-free Monte Carlo pi test Station
 examples/
@@ -40,6 +41,8 @@ When a task is claimed, the instruction is atomically renamed in-place to `task-
 4. The Station popup appears. Press **Ready / Start**. Check `status/DEMO-PC/<task_id>.json` for `completed` and the `pi_estimate` result.
 
 The popup is mandatory for every task by default. **Problem** publishes `blocked`; **Cancel** publishes `cancelled`. A blocked or cancelled task is not automatically retried.
+
+Before claiming work and immediately before starting an operation, the station verifies that the configured shared folder is mounted and writable. If the share becomes unavailable, a blocking warning is shown on the station PC and the station stops accepting tasks. Scientific outputs are never redirected to a local fallback. If storage fails during an operation or completion publication, leave the claimed task for researcher inspection; do not retry it automatically.
 
 ## ThorCam Station
 
