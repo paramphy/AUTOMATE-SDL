@@ -1284,7 +1284,10 @@ def _replenish_campaign_batch(
 
 
 def orchestration_tick():
-    storage_status = check_shared_storage()
+    storage_status = check_shared_storage(
+        root=SHARED_ROOT,
+        heartbeat_directory=HEARTBEAT_DIRECTORY,
+    )
     if not storage_status["available"]:
         logging.error(
             "Orchestration paused because experimental shared storage is unavailable: %s",
