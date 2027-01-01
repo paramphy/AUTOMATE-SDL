@@ -413,14 +413,14 @@ def main() -> None:
                     last_heartbeat = now - HEARTBEAT_INTERVAL_S + min(5.0, HEARTBEAT_INTERVAL_S)
 
             try:
-                try:
                 verify_shared_storage(SHARED_FOLDER, STATION_ID)
             except SharedStorageUnavailable as exc:
                 show_shared_storage_warning(STATION_ID, exc)
                 stopping_reason = "Station stopped because experimental shared storage is unavailable"
                 break
 
-            tasks = sorted(inbox.glob("task-*.json"))
+            try:
+                tasks = sorted(inbox.glob("task-*.json"))
             except OSError:
                 logging.exception("Could not scan instruction folder %s", inbox)
                 time.sleep(max(POLL_INTERVAL_S, 5.0))
@@ -432,8 +432,8 @@ def main() -> None:
                 logging.info("Found instruction for %s: %s", STATION_ID, instruction_path.name)
                 try:
                     if process_instruction(instruction_path) is False:
-                    stopping_reason = "Station stopped because experimental shared storage is unavailable"
-                    break
+                        stopping_reason = "Station stopped because experimental shared storage is unavailable"
+                        break
                 except Exception:
                     # Last-resort guard: a status/heartbeat write failure must not terminate the station.
                     logging.exception("Unhandled error while processing %s; claimed task will not be auto-retried", instruction_path)
