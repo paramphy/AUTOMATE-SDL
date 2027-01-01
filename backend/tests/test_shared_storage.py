@@ -106,3 +106,18 @@ def test_station_guard_checks_shared_root_write_access_and_cleans_probe(tmp_path
 def test_station_guard_blocks_when_share_is_missing(tmp_path):
     with pytest.raises(SharedStorageUnavailable):
         verify_shared_storage(tmp_path / "missing", "TEST-STATION", force=True)
+
+
+def test_all_supplied_station_scripts_compile():
+    station_scripts = [
+        "station_template.py",
+        "thorcam_station.py",
+        "deposition_demo_station.py",
+        "hyperspectral_demo_station.py",
+        "sulfurization_demo_station.py",
+        "thermodynamic-database-generator.py",
+    ]
+    for filename in station_scripts:
+        source_path = STATION_DIRECTORY / filename
+        source = source_path.read_text(encoding="utf-8")
+        compile(source, str(source_path), "exec")
