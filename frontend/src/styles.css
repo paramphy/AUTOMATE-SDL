@@ -163,3 +163,10 @@
 .output-conflict-dialog .failure-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:18px}
 @media(max-width:600px){.output-conflict-dialog{padding:17px}.output-conflict-dialog .failure-actions{justify-content:stretch}.output-conflict-dialog .failure-actions button{flex:1}}
 
+
+
+.storage-outage-banner{display:flex;align-items:flex-start;gap:14px;margin:0 0 22px;padding:17px 19px;border:1px solid #e3a13d;border-left:5px solid #d97706;border-radius:10px;background:#fff7e8;color:#7c3f0b;box-shadow:0 2px 8px #7c3f0b0d}
+.storage-outage-banner>svg{flex:0 0 auto;margin-top:2px;color:#c46a08}
+.storage-outage-banner b{display:block;font:800 12px Manrope,sans-serif;letter-spacing:.04em}
+.storage-outage-banner p{margin:5px 0 7px;font-size:12px;line-height:1.55;color:#784b1f}
+.storage-outage-banner small{display:block;font-size:10px;color:#9a672b}
