@@ -19,6 +19,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from sdl_shared_storage_guard import (
+    SharedStorageUnavailable,
+    show_shared_storage_warning,
+    verify_shared_storage,
+)
+
 # ---------------------------- Station configuration -------------------------
 MACHINE_ID = "DEMO-TEST-PC"
 STATION_ID = "SULFURIZATION"
@@ -369,7 +375,12 @@ def instruction_targets_station(path: Path) -> bool:
     )
 
 
-def process_instruction(instruction_path: Path) -> None:
+def process_instruction(instruction_path: Path) -> bool:
+    try:
+        verify_shared_storage(SHARED_FOLDER, STATION_ID, force=True)
+    except SharedStorageUnavailable as exc:
+        show_shared_storage_warning(STATION_ID, exc)
+        return False
     claimed_path = instruction_path.with_name(
         instruction_path.name + ".claimed"
     )
@@ -383,8 +394,7 @@ def process_instruction(instruction_path: Path) -> None:
     try:
         os.replace(instruction_path, claimed_path)
     except FileNotFoundError:
-        return
-
+        return True
     task_id = claimed_path.stem.removesuffix(".json")
     try:
         task = read_json(claimed_path)
@@ -411,8 +421,7 @@ def process_instruction(instruction_path: Path) -> None:
         if not available:
             publish_status(task_id, "blocked", message=message)
             publish_heartbeats("online", "unavailable", message)
-            return
-
+            return True
         if REQUIRE_OPERATOR_CONFIRMATION:
             publish_status(task_id, "waiting_for_operator")
             publish_heartbeats(
@@ -429,7 +438,7 @@ def process_instruction(instruction_path: Path) -> None:
                     message=note or "Operator reported a problem",
                 )
                 publish_heartbeats("online", "fault", note or "Problem reported")
-                return
+                return True
             if decision != "ready":
                 publish_status(
                     task_id,
@@ -437,12 +446,12 @@ def process_instruction(instruction_path: Path) -> None:
                     message=note or "Cancelled by operator",
                 )
                 publish_heartbeats("online", "ready", "Task cancelled")
-                return
-
+                return True
         publish_status(task_id, "running")
         publish_heartbeats(
             "busy", "busy", f"Executing task {task_id}", task_id
         )
+        verify_shared_storage(SHARED_FOLDER, STATION_ID, force=True)
         result = execute(str(task["operation"]), task.get("parameters", {}), task)
         publish_status(task_id, "completed", result=result)
         publish_heartbeats(
@@ -450,6 +459,11 @@ def process_instruction(instruction_path: Path) -> None:
         )
 
     except Exception as exc:
+        try:
+            verify_shared_storage(SHARED_FOLDER, STATION_ID, force=True)
+        except SharedStorageUnavailable as storage_error:
+            show_shared_storage_warning(STATION_ID, storage_error)
+            return False
         logging.exception("Task %s failed", task_id)
         try:
             publish_status(
@@ -468,9 +482,15 @@ def process_instruction(instruction_path: Path) -> None:
             logging.exception("Could not publish fault heartbeat")
 
     # Keep .claimed as a durable record. Never auto-run a claimed task on restart.
+    return True
 
 
 def main() -> None:
+    try:
+        verify_shared_storage(SHARED_FOLDER, STATION_ID, force=True)
+    except SharedStorageUnavailable as exc:
+        show_shared_storage_warning(STATION_ID, exc)
+        return
     inbox = SHARED_FOLDER / "instructions" / STATION_ID
     inbox.mkdir(parents=True, exist_ok=True)
     logging.info(
@@ -499,9 +519,18 @@ def main() -> None:
     try:
         while True:
             try:
+            try:
+                verify_shared_storage(SHARED_FOLDER, STATION_ID)
+            except SharedStorageUnavailable as exc:
+                show_shared_storage_warning(STATION_ID, exc)
+                stopping_reason = "Station stopped because experimental shared storage is unavailable"
+                break
+
                 for instruction_path in sorted(inbox.glob("task-*.json")):
                     if instruction_targets_station(instruction_path):
-                        process_instruction(instruction_path)
+                        if process_instruction(instruction_path) is False:
+                    stopping_reason = "Station stopped because experimental shared storage is unavailable"
+                    break
                         break
             except OSError:
                 logging.exception("Could not scan instruction folder %s", inbox)
