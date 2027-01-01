@@ -19,6 +19,7 @@ from app.core.config import HEARTBEAT_DIRECTORY, SHARED_ROOT
 _CACHE_SECONDS = 3.0
 _CACHE_LOCK = threading.Lock()
 _CACHE_RESULT: dict | None = None
+_CACHE_ROOT: str | None = None
 _CACHE_AT = 0.0
 
 
@@ -106,7 +107,7 @@ def check_shared_storage(
     heartbeat_directory: str | None = None,
 ) -> dict:
     """Return cached storage status, probing at most once per cache window."""
-    global _CACHE_AT, _CACHE_RESULT
+    global _CACHE_AT, _CACHE_RESULT, _CACHE_ROOT
 
     configured_root = Path(root if root is not None else SHARED_ROOT)
     configured_heartbeat = heartbeat_directory or HEARTBEAT_DIRECTORY
