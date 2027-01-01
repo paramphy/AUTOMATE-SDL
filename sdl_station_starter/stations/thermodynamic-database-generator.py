@@ -266,11 +266,11 @@ def process_instruction(instruction_path: Path) -> bool:
             publish_status(task_id, "blocked", message=message)
             publish_heartbeats("online", "unavailable", message)
             return True
+        verify_shared_storage(SHARED_FOLDER, STATION_ID, force=True)
         publish_status(task_id, "running", instruction_file=claimed_path.name)
         publish_heartbeats("busy", "busy", f"Executing task {task_id}")
         logging.info("Starting task %s: %s", task_id, task["operation"])
 
-        verify_shared_storage(SHARED_FOLDER, STATION_ID, force=True)
         result = execute(
             str(task["operation"]),
             task.get("parameters", {}),
