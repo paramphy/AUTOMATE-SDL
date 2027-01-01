@@ -26,9 +26,9 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _perform_check() -> dict:
+def _perform_check(root_path: Path, heartbeat_directory: str) -> dict:
     checked_at = _utc_now()
-    root = Path(SHARED_ROOT)
+    root = Path(root_path)
 
     try:
         if not root.is_dir():
@@ -47,7 +47,7 @@ def _perform_check() -> dict:
         with os.scandir(root) as entries:
             next(entries, None)
 
-        probe_directory = root / HEARTBEAT_DIRECTORY
+        probe_directory = root / heartbeat_directory
         probe_directory.mkdir(parents=True, exist_ok=True)
         probe_path = probe_directory / (
             f".sdl-control-center-probe-{os.getpid()}-{uuid.uuid4().hex}.tmp"
@@ -99,20 +99,32 @@ def _perform_check() -> dict:
         }
 
 
-def check_shared_storage(*, force: bool = False) -> dict:
-    """Return cached shared-storage status, probing at most once per cache window."""
+def check_shared_storage(
+    *,
+    force: bool = False,
+    root: Path | str | None = None,
+    heartbeat_directory: str | None = None,
+) -> dict:
+    """Return cached storage status, probing at most once per cache window."""
     global _CACHE_AT, _CACHE_RESULT
 
+    configured_root = Path(root if root is not None else SHARED_ROOT)
+    configured_heartbeat = heartbeat_directory or HEARTBEAT_DIRECTORY
     now = time.monotonic()
     with _CACHE_LOCK:
+        cache_matches_root = (
+            _CACHE_RESULT is not None
+            and _CACHE_ROOT == str(configured_root)
+        )
         if (
             not force
-            and _CACHE_RESULT is not None
+            and cache_matches_root
             and now - _CACHE_AT < _CACHE_SECONDS
         ):
             return dict(_CACHE_RESULT)
 
-        result = _perform_check()
+        result = _perform_check(configured_root, configured_heartbeat)
         _CACHE_RESULT = result
+        _CACHE_ROOT = str(configured_root)
         _CACHE_AT = time.monotonic()
         return dict(result)
