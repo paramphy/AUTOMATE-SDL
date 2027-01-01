@@ -336,6 +336,7 @@ def main() -> None:
     last_check = 0.0
     instrument_state = "unknown"
     instrument_message = "Not checked yet"
+    stopping_reason = "Station stopped"
 
     try:
         while True:
@@ -361,14 +362,14 @@ def main() -> None:
                     logging.exception("Could not publish heartbeat")
 
             try:
-                try:
                 verify_shared_storage(SHARED_FOLDER, STATION_ID)
             except SharedStorageUnavailable as exc:
                 show_shared_storage_warning(STATION_ID, exc)
                 stopping_reason = "Station stopped because experimental shared storage is unavailable"
                 break
 
-            tasks = sorted(inbox.glob("task-*.json"))
+            try:
+                tasks = sorted(inbox.glob("task-*.json"))
             except OSError:
                 logging.exception("Could not read instruction inbox")
                 time.sleep(POLL_INTERVAL_S)
@@ -392,7 +393,7 @@ def main() -> None:
         heartbeat_stop.set()
         heartbeat_thread.join(timeout=HEARTBEAT_INTERVAL_S + 1.0)
         try:
-            publish_heartbeats("offline", "offline", "Station stopped")
+            publish_heartbeats("offline", "offline", stopping_reason)
         except Exception:
             logging.exception("Could not publish offline heartbeat")
         try:
