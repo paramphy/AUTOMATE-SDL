@@ -336,10 +336,10 @@ def process_instruction(instruction_path: Path) -> bool:
                 publish_status(task_id, "cancelled", message=note or "Cancelled by operator")
                 publish_heartbeats("online", "ready", "Task cancelled by operator")
                 return True
+        verify_shared_storage(SHARED_FOLDER, STATION_ID, force=True)
         publish_status(task_id, "running")
         publish_heartbeats("busy", "busy", f"Executing task {task_id}", current_task_id=task_id)
         logging.info("Executing task %s operation=%s", task_id, task["operation"])
-        verify_shared_storage(SHARED_FOLDER, STATION_ID, force=True)
         result = execute(str(task["operation"]), task.get("parameters", {}), task)
         logging.info("Task %s operation returned successfully", task_id)
         publish_status(task_id, "completed", result=result)
